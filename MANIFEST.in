@@ -1,5 +1,5 @@
 include .python-version CHANGELOG.md CITATION.cff Makefile uv.lock
-recursive-include docs *.html *.css *.js
+recursive-include docs *.html *.css *.js *.py *.png
 recursive-include examples *.json *.csv
 recursive-include paper *.md
 recursive-include validation *.md *.txt *.py *.R *.cjs *.json *.csv *.svg

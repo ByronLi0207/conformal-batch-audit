@@ -4,144 +4,187 @@
     const audit = globalThis.conformalAudit;
     const data = globalThis.conformalAuditData;
     const byId = id => document.getElementById(id);
-    const newElement = (tag, className, text) => {
-        const element = document.createElement(tag);
-        if (className) element.className = className;
-        if (text !== undefined) element.textContent = text;
-        return element;
-    };
-    const resultPanel = byId("result");
+    const result = byId("result");
     if (!audit || !data) {
-        resultPanel.textContent = "Audit data could not load. Keep all files in this directory together.";
+        result.textContent = "Audit data could not load. Keep the files in this directory together.";
         return;
     }
 
-    const { n_calibration, rank, batch_size, windows } = data.plan;
+    const { batch_size } = data.plan;
     const alpha = audit.displayNumber(data.alpha);
-    const percent = (value, digits = 0) => `${(100 * value).toFixed(digits)}%`;
+    const methods = [
+        ["product", "Exact product"], ["min", "Exact minimum"], ["count", "Count only"],
+        ["scan", "Scan only"], ["iid", "Naive binomial"],
+    ];
+    const presets = ["dispersed", "clustered"];
+    const referenceRows = presets.map(key => ({
+        label: key === "dispersed" ? "Dispersed misses" : "Clustered misses",
+        bits: data.fixtures[key],
+        p: audit.evaluate(data.fixtures[key], data).p_product,
+    }));
+    const percent = (value, digits = 0) => (100 * value).toFixed(digits) + "%";
     const probability = value => {
         const approximate = audit.displayNumber(value);
         return approximate < 0.001
             ? approximate.toExponential(2).replace("e-", "e−")
             : approximate.toFixed(3);
     };
-
-    const fixtureNames = { dispersed: "Dispersed misses", clustered: "Clustered misses" };
-    const methods = [
-        ["product", "Exact product"], ["min", "Exact minimum"], ["count", "Count only"],
-        ["scan", "Scan only"], ["iid", "Naive binomial"],
-    ];
-    const fixtureButtons = new Map();
-    const cells = [];
+    const preset = byId("batch-preset");
+    const position = byId("position");
+    const miss = byId("miss");
     const pasteDetails = byId("sequence-input");
+    const pasteSummary = pasteDetails.querySelector("summary");
     const sequence = byId("sequence");
     const pasteError = byId("paste-error");
-    let bits = Array(batch_size).fill(0);
+    const chart = byId("audit-chart");
+    const plot = byId("chart-plot");
+    position.max = batch_size;
 
-    document.documentElement.style.setProperty("--batch-size", batch_size);
-    byId("plan").replaceChildren(
-        newElement("span", "", `${n_calibration} calibration scores · rank ${rank} · ${batch_size} predictions`),
-        newElement("span", "", `${percent(rank / (n_calibration + 1), 1)} marginal coverage · windows ${windows.join(" and ")}`),
-    );
+    let bits = data.fixtures.clustered.slice();
+    let evaluation = audit.evaluate(bits, data);
+    let chartWidth = 0;
 
-    function render() {
-        const row = audit.evaluate(bits, data);
-        const [start, end, misses] = row.window;
-        for (const [i, cell] of cells.entries()) {
-            cell.setAttribute("aria-pressed", String(Boolean(bits[i])));
-            cell.classList.toggle("in-window", i + 1 >= start && i + 1 <= end);
-        }
-        for (const [label, button] of fixtureButtons) {
-            const sameBits = bits.every((bit, index) => bit === data.fixtures[label][index]);
-            button.setAttribute("aria-pressed", String(sameBits));
-        }
-        for (const [method] of methods) {
-            const p = row[`p_${method}`];
-            const output = byId(`p-${method}`);
-            output.textContent = probability(p);
-            output.title = `Exact fraction ${p}`;
-        }
-        byId("p-product").classList.toggle("flag", row.flag);
-        const coverage = percent(1 - row.miss_count / batch_size, 1);
-        const outcome = newElement("strong", row.flag ? "flag" : "", row.flag
-            ? `Product flags at ${percent(alpha)}.`
-            : `Product does not flag at ${percent(alpha)}.`);
-        const hasLocationInformation = row.miss_count > 0 && row.miss_count < batch_size;
-        const windowText = hasLocationInformation
-            ? `strongest window ${start}–${end} · ${misses} of ${end - start + 1} missed.`
-            : `all windows tie given this miss total · showing ${start}–${end}.`;
-        const selected = newElement("span", "", `${coverage} covered · ${windowText}`);
-        resultPanel.replaceChildren(outcome, selected);
+    function svgElement(parent, tag, attributes, label) {
+        const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+        if (label !== undefined) element.textContent = label;
+        parent.append(element);
+        return element;
     }
 
-    function setBatch(next) {
-        bits = next.slice();
+    function drawChart() {
+        const width = Math.round(chart.getBoundingClientRect().width);
+        if (!width) return;
+        chartWidth = width;
+        const narrow = width < 620;
+        const geometry = narrow
+            ? { left: 12, right: width - 12, rows: [47, 105, 163], axis: 198, height: 240 }
+            : { left: 132, right: width - 123, rows: [48, 94, 140], axis: 174, height: 216 };
+        const { left, right, rows, axis, height } = geometry;
+        const x = index => left + (index - 1) / (batch_size - 1) * (right - left);
+        const [start, end] = evaluation.window;
+        const active = Number(position.value);
+        const next = document.createDocumentFragment();
+        const current = { label: "Current batch", bits, p: evaluation.p_product };
+        chart.setAttribute("viewBox", "0 0 " + width + " " + height);
+        chart.setAttribute("height", height);
+
+        if (!narrow) {
+            svgElement(next, "text", {
+                x: width - 1, y: 15, class: "axis-label", "text-anchor": "end",
+            }, "Product p-value");
+        }
+        for (const [i, row] of [...referenceRows, current].entries()) {
+            const isCurrent = i === rows.length - 1;
+            const y = rows[i];
+            const textY = narrow ? y - 20 : y + 5;
+            svgElement(next, "text", {
+                x: 0, y: textY, class: "row-label" + (isCurrent ? " current-label" : ""),
+            }, row.label);
+            svgElement(next, "text", {
+                x: width - 1, y: textY, class: "chart-value", "text-anchor": "end",
+            }, (narrow ? "Product p = " : "") + probability(row.p));
+            svgElement(next, "line", { x1: left, x2: right, y1: y, y2: y, class: "chart-rule" });
+            row.bits.forEach((value, j) => {
+                const point = x(j + 1);
+                if (value) {
+                    svgElement(next, "line", {
+                        x1: point, x2: point, y1: y - 7, y2: y + 7, class: "miss-mark",
+                    });
+                } else {
+                    svgElement(next, "circle", { cx: point, cy: y, r: 2.1, class: "covered-mark" });
+                }
+            });
+        }
+
+        const currentY = rows[rows.length - 1];
+        if (evaluation.miss_count > 0 && evaluation.miss_count < batch_size) {
+            const bracketY = currentY + 14;
+            const path = "M " + x(start) + " " + (bracketY - 4) + " v 4 H " + x(end) + " v -4";
+            svgElement(next, "path", { d: path, class: "window-mark" });
+        }
+        svgElement(next, "line", {
+            x1: x(active), x2: x(active), y1: currentY - 14, y2: currentY + 12, class: "position-mark",
+        });
+
+        svgElement(next, "line", { x1: left, x2: right, y1: axis, y2: axis, class: "chart-axis" });
+        const stops = [...new Set([1, ...[10, 20, 30].filter(j => j < batch_size), batch_size])];
+        for (const stop of stops) {
+            const point = x(stop);
+            svgElement(next, "line", { x1: point, x2: point, y1: axis, y2: axis + 4, class: "chart-axis" });
+            svgElement(next, "text", {
+                x: point, y: axis + 18, "text-anchor": "middle", class: "axis-label",
+            }, stop);
+        }
+        svgElement(next, "text", {
+            x: (left + right) / 2, y: height - 5, class: "axis-label", "text-anchor": "middle",
+        }, "Position in the audit batch");
+
+        const target = svgElement(next, "rect", {
+            x: left - 5, y: currentY - 9, width: right - left + 10, height: 21,
+            fill: "transparent", class: "position-target",
+        });
+        target.addEventListener("click", event => {
+            const bounds = chart.getBoundingClientRect();
+            const point = (event.clientX - bounds.left) / bounds.width * width;
+            const nearest = Math.round((point - left) / (right - left) * (batch_size - 1)) + 1;
+            position.value = Math.min(batch_size, Math.max(1, nearest));
+            toggleMiss();
+        });
+
+        plot.replaceChildren(next);
+    }
+
+    function updatePosition() {
+        byId("position-value").textContent = position.value;
+        miss.checked = Boolean(bits[Number(position.value) - 1]);
+        drawChart();
+    }
+
+    function render() {
+        evaluation = audit.evaluate(bits, data);
+        preset.value = presets.find(key => bits.every((bit, i) => bit === data.fixtures[key][i])) || "custom";
+        for (const [method] of methods) {
+            const p = evaluation["p_" + method];
+            const value = byId("p-" + method);
+            value.textContent = probability(p);
+            value.title = "Exact fraction " + p;
+        }
+        byId("p-product").classList.toggle("flagged", evaluation.flag);
+
+        const [start, end, misses] = evaluation.window;
+        const coverage = percent(1 - evaluation.miss_count / batch_size, 1);
+        const decision = evaluation.flag ? "flags" : "does not flag";
+        const window = evaluation.miss_count > 0 && evaluation.miss_count < batch_size
+            ? " and " + misses + " of " + (end - start + 1) + " misses in the strongest window (" + start + "–" + end + ")."
+            : ", with all windows tied (showing " + start + "–" + end + ").";
+        result.textContent = "The product test " + decision + " at " + percent(alpha) + " with " + coverage + " coverage" + window;
+        updatePosition();
+    }
+
+    function toggleMiss() {
+        const i = Number(position.value) - 1;
+        bits[i] = 1 - bits[i];
         render();
     }
 
-    for (const [label, fixture] of Object.entries(data.fixtures)) {
-        const example = audit.evaluate(fixture, data);
-        const button = newElement("button", "example");
-        button.type = "button";
-        button.dataset.batch = label;
-        const summary = newElement("span");
-        const coverage = `${percent(1 - example.miss_count / batch_size)} covered · ${example.miss_count} misses`;
-        summary.append(
-            newElement("span", "example-name", fixtureNames[label]),
-            newElement("span", "example-coverage", coverage),
-        );
-        const strip = newElement("span", "strip");
-        strip.setAttribute("aria-hidden", "true");
-        for (const bit of fixture) strip.append(newElement("i", bit ? "miss" : ""));
-        if (example.flag) {
-            const [start, end] = example.window;
-            const outline = newElement("span");
-            outline.style.setProperty("--from", percent((start - 1) / batch_size, 3));
-            outline.style.setProperty("--width", percent((end - start + 1) / batch_size, 3));
-            strip.append(outline);
-        }
-        const value = newElement("span", `example-value${example.flag ? " flag" : ""}`, probability(example.p_product));
-        button.setAttribute("aria-label", `${fixtureNames[label]}, ${coverage}, product p-value ${probability(example.p_product)}`);
-        value.append(newElement("small", "", "Product p-value"));
-        button.append(summary, strip, value);
-        button.addEventListener("click", () => setBatch(fixture));
-        byId("examples").append(button);
-        fixtureButtons.set(label, button);
-    }
-
-    let activeCell = 0;
-    function makeCurrent(index) {
-        cells[activeCell].tabIndex = -1;
-        cells[index].tabIndex = 0;
-        activeCell = index;
-    }
-    for (let i = 0; i < batch_size; i += 1) {
-        const button = newElement("button", "cell", i + 1);
-        button.type = "button";
-        button.tabIndex = i === activeCell ? 0 : -1;
-        button.setAttribute("aria-label", `Miss at prediction ${i + 1}`);
-        button.addEventListener("focus", () => makeCurrent(i));
-        button.addEventListener("click", () => {
-            bits[i] = 1 - bits[i];
-            render();
-        });
-        cells.push(button);
-        byId("cells").append(button);
-    }
-    byId("cells").addEventListener("keydown", event => {
-        const next = {
-            ArrowLeft: Math.max(0, activeCell - 1),
-            ArrowRight: Math.min(batch_size - 1, activeCell + 1),
-            Home: 0,
-            End: batch_size - 1,
-        }[event.key];
-        if (next === undefined) return;
-        event.preventDefault();
-        cells[next].focus();
+    preset.addEventListener("change", () => {
+        bits = data.fixtures[preset.value].slice();
+        render();
     });
-    byId("reset").addEventListener("click", () => setBatch(Array(batch_size).fill(0)));
-    pasteDetails.addEventListener("toggle", () => {
-        if (!pasteDetails.open) return;
+    position.addEventListener("input", updatePosition);
+    position.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        toggleMiss();
+    });
+    miss.addEventListener("change", toggleMiss);
+    byId("reset").addEventListener("click", () => {
+        bits = Array(batch_size).fill(0);
+        render();
+    });
+    pasteSummary.addEventListener("click", () => {
+        if (pasteDetails.open) return;
         sequence.value = bits.join("");
         sequence.removeAttribute("aria-invalid");
         pasteError.hidden = true;
@@ -149,9 +192,10 @@
     byId("paste-form").addEventListener("submit", event => {
         event.preventDefault();
         try {
-            setBatch(audit.parseBits(sequence.value, batch_size));
+            bits = audit.parseBits(sequence.value, batch_size);
+            render();
             pasteDetails.open = false;
-            pasteDetails.querySelector("summary").focus();
+            pasteSummary.focus();
         } catch (error) {
             pasteError.textContent = error.message;
             pasteError.hidden = false;
@@ -160,24 +204,19 @@
         }
     });
 
-    const chart = byId("bench-chart");
-    const sizes = Object.fromEntries(Object.entries(data.null_sizes).map(([method, p]) => [method, audit.displayNumber(p)]));
-    const axisLimit = Math.max(alpha, ...Object.values(sizes)) * 1.12;
-    chart.style.setProperty("--target", percent(alpha / axisLimit, 4));
-    for (const [method, name] of methods) {
-        const bar = newElement("div", "bar-row");
-        const track = newElement("div", "bar-track");
-        track.setAttribute("aria-hidden", "true");
-        const fill = newElement("div", `bar-fill ${method}`);
-        track.append(fill);
-        bar.style.setProperty("--observed", percent(sizes[method] / axisLimit, 4));
-        bar.append(newElement("span", "", name), track, newElement("strong", "bar-number", percent(sizes[method], 2)));
-        chart.append(bar);
+    for (const [key, label] of methods) {
+        const row = byId("null-rates").insertRow();
+        const header = document.createElement("th");
+        header.scope = "row";
+        header.textContent = label;
+        row.append(header);
+        const value = row.insertCell();
+        value.textContent = percent(audit.displayNumber(data.null_sizes[key]), 2);
+        value.title = "Exact fraction " + data.null_sizes[key];
     }
-    const scale = newElement("div", "bench-scale");
-    scale.append(newElement("span", "", `${percent(alpha)} nominal cutoff`));
-    chart.append(scale);
-    byId("method-link").addEventListener("click", () => { byId("method").open = true; });
 
-    setBatch(data.fixtures.clustered);
+    new ResizeObserver(() => {
+        if (Math.round(chart.getBoundingClientRect().width) !== chartWidth) drawChart();
+    }).observe(chart);
+    render();
 }());

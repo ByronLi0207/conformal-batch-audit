@@ -3,108 +3,160 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Inspect the number and placement of misses in a batch of split-conformal predictions.">
-    <title>Conformal Batch Audit</title>
+    <meta name="description" content="Compare the number and positions of misses in a batch of split-conformal predictions.">
+    <title>Exact audits for split-conformal batches</title>
+    <link rel="stylesheet" href="article.css">
     <link rel="stylesheet" href="styles.css">
     <script src="audit-data.js" defer></script>
     <script src="audit.js" defer></script>
     <script src="page.js" defer></script>
 </head>
 <body>
-<div class="shell">
-    <header class="site-head">
-        <a class="brand" href="#title">
-            <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-            Conformal Batch Audit
-        </a>
-        <nav aria-label="Page sections">
-            <a href="#workbench">Audit</a>
-            <a href="#false-alarms">False alarms</a>
-            <a href="#method" id="method-link">Method</a>
-        </nav>
-    </header>
-    <main>
-        <section class="hero" aria-labelledby="title">
-            <h1 id="title">Coverage can hide<br>a burst of misses.</h1>
-            <p>Audit one batch of predictions that share a conformal threshold. Check how often intervals miss and where those misses land.</p>
-        </section>
+<nav class="topbar" aria-label="Article sections">
+    <div>
+        <a class="name" href="#title">Conformal Batch Audit</a>
+        <a href="#method">Method</a>
+        <a href="#validation">Validation</a>
+        <a href="#reproduce">Reproduce</a>
+        <a href="#references">References</a>
+    </div>
+</nav>
+<main>
+    <h1 id="title">Exact audits for split-conformal batches</h1>
+    <p class="byline">ByronLi0207 · version 0.1.0 · <time datetime="2026-12-02">2 December 2026</time></p>
 
-        <section class="audit" id="workbench" aria-labelledby="comparison">
-            <div class="audit-head">
-                <div>
-                    <h2 id="comparison">Same coverage, different alerts</h2>
-                    <p>Start with an example or edit the batch below.</p>
-                </div>
-                <p class="plan" id="plan"></p>
-            </div>
-            <div class="examples" id="examples" aria-label="Example batches">
-                <div class="column-head" aria-hidden="true">
-                    <span>Synthetic batch</span>
-                    <div class="legend"><span><i></i>Covered</span><span><i></i>Miss</span></div>
-                    <span>Product p-value</span>
-                </div>
-            </div>
-            <div class="editor">
-                <div class="editor-head">
-                    <div>
-                        <h3 id="editor-title">Edit the audit batch</h3>
-                        <p id="editor-help">Toggle a position to switch between covered and missed. Use ← or → to move between positions.</p>
-                    </div>
-                    <div class="editor-tools">
-                        <button type="button" id="reset">Clear misses</button>
-                        <details id="sequence-input">
-                            <summary>Paste sequence</summary>
-                            <form id="paste-form" novalidate>
-                                <label for="sequence">Binary sequence</label>
-                                <p id="paste-help">Use 0 for covered and 1 for missed. Spaces and commas are optional.</p>
-                                <textarea rows="2" spellcheck="false" id="sequence" aria-describedby="paste-help paste-error"></textarea>
-                                <p id="paste-error" role="alert" hidden></p>
-                                <button type="submit">Apply sequence</button>
-                            </form>
-                        </details>
-                    </div>
-                </div>
-                <div class="editor-cells" id="cells" role="group" aria-labelledby="editor-title" aria-describedby="editor-help"></div>
-                <p id="result" class="result" role="status" aria-live="polite"></p>
-            </div>
-            <dl class="metrics" id="metrics" aria-label="Exact p-values for the current batch">
-                <div class="primary-metric">
-                    <dt>Product</dt><dd><strong id="p-product"></strong><span>Joint alarm used here</span></dd>
-                </div>
-                <div>
-                    <dt>Minimum</dt><dd><strong id="p-min"></strong><span>Joint comparator</span></dd>
-                </div>
-                <div>
-                    <dt>Count</dt><dd><strong id="p-count"></strong><span>Shared-threshold total</span></dd>
-                </div>
-                <div>
-                    <dt>Scan</dt><dd><strong id="p-scan"></strong><span>Placement given total</span></dd>
-                </div>
-                <div>
-                    <dt>Naive binomial</dt><dd><strong id="p-iid"></strong><span>Independence baseline</span></dd>
-                </div>
-            </dl>
-            <noscript><p class="result">Enable JavaScript to calculate the audit.</p></noscript>
-        </section>
+    <p>Two batches can have the same coverage and very different patterns of misses. In the examples below, both batches cover 34 of 40 predictions (85%). When the six misses are dispersed, the product test gives a p-value of 0.375. When they fall in one short run, it gives 4.43 × 10<sup>−5</sup>, below the 5% threshold.</p>
+    <p>The audit accounts for the cutoff shared by all predictions and for the overlap among scanned windows. The example uses rank 36 of 39 calibration scores and looks at windows of 4 and 7 positions. Select an example, then use the position control and miss checkbox to see how the result changes.</p>
 
-        <section class="bench" id="false-alarms" aria-labelledby="bench-heading">
-            <div>
-                <h2 id="bench-heading">False alarms when nothing shifts</h2>
-                <p>Exact rates across calibration and audit draws under exchangeability. All rules use the same nominal cutoff in this chart.</p>
-            </div>
-            <div class="bench-chart" id="bench-chart" aria-label="Exact false-alarm rates"></div>
-        </section>
-
-        <details id="method" class="method">
-            <summary>Method and assumptions</summary>
-            <div class="method-info">
-                <p>Prespecify one audit batch, its order and window lengths. With a separately fitted, frozen score rule, calibration and audit scores must be jointly exchangeable. Independent random keys break score ties. The guarantee averages over the calibration and audit draw.</p>
-                <p>The <strong>count</strong> compares the total number of misses with its beta-binomial null. The <strong>scan</strong> conditions on that total and compares the most concentrated window with all admissible placements, accounting for overlapping windows. For an already fixed threshold, the placement test can also be used on its own when the miss indicators are exchangeable within the audit batch.</p>
-                <p>For the <strong>product</strong> and <strong>minimum</strong>, the two component p-values give a joint statistic. Each statistic is calibrated against its own discrete null, using the same count and conditional placement laws. This page uses the product for the primary alarm and reports the minimum for comparison.</p>
-                <p>The highlighted window is a description of the whole-batch result. Follow up by checking the observations, model inputs and operating conditions in that window. Repeated looks, calibration-specific guarantees, and serially dependent scores require a different analysis.</p>
-            </div>
+    <figure class="wide" id="workbench" aria-describedby="batch-caption">
+        <div class="controls">
+            <label for="batch-preset">Batch
+                <select id="batch-preset">
+                    <option value="clustered" selected>Clustered misses</option>
+                    <option value="dispersed">Dispersed misses</option>
+                    <option value="custom" disabled>Edited batch</option>
+                </select>
+            </label>
+            <label for="position">Position
+                <input type="range" id="position" min="1" max="40" step="1" value="1">
+                <output id="position-value" for="position">1</output>
+            </label>
+            <label class="miss-control" for="miss"><input type="checkbox" id="miss"> Miss</label>
+            <button type="button" id="reset">Clear misses</button>
+        </div>
+        <details id="sequence-input">
+            <summary>Paste a sequence</summary>
+            <form id="paste-form" novalidate>
+                <label for="sequence">Enter 40 binary values (0 for covered, 1 for missed). Spaces and commas are optional.</label>
+                <textarea id="sequence" rows="2" spellcheck="false" aria-describedby="paste-error"></textarea>
+                <p id="paste-error" role="alert" hidden></p>
+                <button type="submit">Apply sequence</button>
+            </form>
         </details>
-    </main>
-</div>
+        <svg id="audit-chart" width="100%" height="226" role="img" aria-labelledby="chart-title chart-description">
+            <title id="chart-title">Miss locations in two reference batches and the editable batch</title>
+            <desc id="chart-description">Small gray dots denote covered predictions and blue ticks mark misses.</desc>
+            <g id="chart-plot"></g>
+        </svg>
+        <p class="readout" id="result" role="status" aria-live="polite"></p>
+        <figcaption id="batch-caption">Figure 1. Blue ticks mark misses, gray dots mark covered predictions, and the bracket locates the strongest window in the current batch. Click a position in that row to toggle it. The prespecified cutoff has 90.0% marginal coverage. Source data are in <code>validation/exact.json</code>. ByronLi0207/conformal-batch-audit.</figcaption>
+        <noscript><p class="readout">Enable JavaScript to calculate the audit.</p></noscript>
+    </figure>
+
+    <table class="result-table">
+        <caption>Exact p-values for the current batch, rounded for display.</caption>
+        <thead>
+            <tr><th scope="col">Product</th><th scope="col">Minimum</th><th scope="col">Count</th><th scope="col">Scan</th><th scope="col">Naive binomial</th></tr>
+        </thead>
+        <tbody>
+            <tr><td id="p-product"></td><td id="p-min"></td><td id="p-count"></td><td id="p-scan"></td><td id="p-iid"></td></tr>
+        </tbody>
+    </table>
+
+    <h2 id="method">Method</h2>
+    <h3>Count under a shared cutoff</h3>
+    <p>Freeze the score function, the order of the batch, and the set of window widths <var>W</var>. Let <var>n</var> be the number of calibration scores, <var>q</var> the rank of their cutoff, and <var>m</var> the batch size. Independently randomize the order within tied scores. For jointly exchangeable scores, the count of misses <var>K</var> has a beta-binomial law. The count test uses its upper tail.</p>
+    <div class="equation">
+        <math display="block" aria-label="b of k equals the null probability of K equals k. The numerator is q minus one plus m minus k choose q minus one, times n minus q plus k choose n minus q. The denominator is n plus m choose n.">
+            <mi>b</mi><mo>(</mo><mi>k</mi><mo>)</mo><mo>=</mo><msub><mi>P</mi><mn>0</mn></msub><mo>(</mo><mi>K</mi><mo>=</mo><mi>k</mi><mo>)</mo><mo>=</mo>
+            <mfrac>
+                <mrow>
+                    <mo>(</mo><mfrac linethickness="0"><mrow><mi>q</mi><mo>−</mo><mn>1</mn><mo>+</mo><mi>m</mi><mo>−</mo><mi>k</mi></mrow><mrow><mi>q</mi><mo>−</mo><mn>1</mn></mrow></mfrac><mo>)</mo>
+                    <mo>(</mo><mfrac linethickness="0"><mrow><mi>n</mi><mo>−</mo><mi>q</mi><mo>+</mo><mi>k</mi></mrow><mrow><mi>n</mi><mo>−</mo><mi>q</mi></mrow></mfrac><mo>)</mo>
+                </mrow>
+                <mrow><mo>(</mo><mfrac linethickness="0"><mrow><mi>n</mi><mo>+</mo><mi>m</mi></mrow><mi>n</mi></mfrac><mo>)</mo></mrow>
+            </mfrac><mo>.</mo>
+        </math>
+        <math display="block" aria-label="A of k is the sum of b of j from j equals k to m.">
+            <mi>A</mi><mo>(</mo><mi>k</mi><mo>)</mo><mo>=</mo>
+            <munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mi>k</mi></mrow><mi>m</mi></munderover>
+            <mi>b</mi><mo>(</mo><mi>j</mi><mo>)</mo><mo>.</mo>
+        </math>
+    </div>
+    <h3>Scan conditional on the count</h3>
+    <p>Given <var>K</var> = <var>k</var>, all choices of the <var>k</var> miss locations are equally likely. In a window of width <var>w</var> with <var>x</var> misses, the local upper tail is hypergeometric. Let <var>S</var> be the smallest such tail across all starting positions and widths in <var>W</var>.</p>
+    <div class="equation">
+        <math display="block" aria-label="The local upper tail H sub w k of x sums over j from x to w the product of k choose j and m minus k choose w minus j divided by m choose w.">
+            <msub><mi>H</mi><mrow><mi>w</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo>
+            <munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mi>x</mi></mrow><mi>w</mi></munderover>
+            <mfrac>
+                <mrow>
+                    <mo>(</mo><mfrac linethickness="0"><mi>k</mi><mi>j</mi></mfrac><mo>)</mo>
+                    <mo>(</mo><mfrac linethickness="0"><mrow><mi>m</mi><mo>−</mo><mi>k</mi></mrow><mrow><mi>w</mi><mo>−</mo><mi>j</mi></mrow></mfrac><mo>)</mo>
+                </mrow>
+                <mrow><mo>(</mo><mfrac linethickness="0"><mi>m</mi><mi>w</mi></mfrac><mo>)</mo></mrow>
+            </mfrac><mo>.</mo>
+        </math>
+        <math display="block" aria-label="C sub k of s is the null probability that S is at most s given K equals k, or one minus L sub c of s k of k divided by m choose k.">
+            <msub><mi>C</mi><mi>k</mi></msub><mo>(</mo><mi>s</mi><mo>)</mo><mo>=</mo>
+            <msub><mi>P</mi><mn>0</mn></msub><mo>(</mo><mi>S</mi><mo>≤</mo><mi>s</mi><mo>|</mo><mi>K</mi><mo>=</mo><mi>k</mi><mo>)</mo>
+            <mo>=</mo><mn>1</mn><mo>−</mo>
+            <mfrac><mrow><msub><mi>L</mi><mrow><mi>c</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>k</mi><mo>)</mo></mrow></msub><mo>(</mo><mi>k</mi><mo>)</mo></mrow>
+                <mrow><mo>(</mo><mfrac linethickness="0"><mi>m</mi><mi>k</mi></mfrac><mo>)</mo></mrow></mfrac><mo>.</mo>
+        </math>
+    </div>
+    <p>For each width, the cap <var>c</var><sub><var>w</var></sub>(<var>s</var>, <var>k</var>) is the largest window count whose local tail exceeds <var>s</var>, or −1 when none exists. The dynamic program counts <var>L</var><sub><var>c</var></sub>(<var>k</var>) by appending bits to a prefix and retaining extensions that satisfy every completed window cap. The scan p-value is <var>C</var><sub><var>K</var></sub>(<var>S</var>), which already accounts for the search over overlapping windows. The strongest window marks where to inspect the batch.</p>
+    <h3>Combination of the two tests</h3>
+    <p>For either <var>f</var>(<var>a</var>, <var>c</var>) = <var>ac</var> or <var>f</var>(<var>a</var>, <var>c</var>) = min(<var>a</var>, <var>c</var>), let <var>G</var><sub><var>f</var></sub> be the exact null distribution function of the combined statistic. Let <var>d</var><sub><var>k</var>,<var>s</var></sub> count words with <var>K</var> = <var>k</var> and <var>S</var> = <var>s</var>.</p>
+    <div class="equation">
+        <math display="block" aria-label="G sub f of t sums over k and s the count mass b of k times d sub k s divided by m choose k, multiplied by the indicator that f of A of k and C sub k of s is at most t.">
+            <msub><mi>G</mi><mi>f</mi></msub><mo>(</mo><mi>t</mi><mo>)</mo><mo>=</mo>
+            <munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mi>m</mi></munderover>
+            <mi>b</mi><mo>(</mo><mi>k</mi><mo>)</mo><munder><mo>∑</mo><mi>s</mi></munder>
+            <mfrac><msub><mi>d</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub><mrow><mo>(</mo><mfrac linethickness="0"><mi>m</mi><mi>k</mi></mfrac><mo>)</mo></mrow></mfrac>
+            <mn>𝟙</mn><mo>{</mo><mi>f</mi><mo>(</mo><mi>A</mi><mo>(</mo><mi>k</mi><mo>)</mo><mo>,</mo><msub><mi>C</mi><mi>k</mi></msub><mo>(</mo><mi>s</mi><mo>)</mo><mo>)</mo><mo>≤</mo><mi>t</mi><mo>}</mo><mo>.</mo>
+        </math>
+        <math display="block" aria-label="The joint p-value p sub f is G sub f evaluated at f of A of K and C sub K of S.">
+            <msub><mi>p</mi><mi>f</mi></msub><mo>=</mo><msub><mi>G</mi><mi>f</mi></msub><mo>(</mo><mi>f</mi><mo>(</mo><mi>A</mi><mo>(</mo><mi>K</mi><mo>)</mo><mo>,</mo><msub><mi>C</mi><mi>K</mi></msub><mo>(</mo><mi>S</mi><mo>)</mo><mo>)</mo><mo>)</mo><mo>.</mo>
+        </math>
+    </div>
+    <p>The page flags when the product p-value is at most 5%. The minimum rule is a separately calibrated comparison. The binomial baseline uses independent misses with probability (<var>n</var> + 1 − <var>q</var>)/(<var>n</var> + 1). A common cutoff can induce dependence, even for independent scores before calibration.</p>
+
+    <h2 id="validation">Validation against exact enumeration</h2>
+    <p>The browser agrees with the package on 1,385 exact p-values over 277 sequences. The reference checks also compare the two component tests and both joint tests against independent enumeration. The table reports the null probability of a false alarm at the same nominal cutoff for each test.</p>
+    <table class="validation-table">
+        <caption>Table 1. Exact false-alarm rates at the 5% nominal cutoff.</caption>
+        <thead><tr><th scope="col">Test</th><th scope="col">False-alarm rate</th></tr></thead>
+        <tbody id="null-rates"></tbody>
+    </table>
+    <p class="data-note">Sources are <code>validation/exact.json</code> and <code>validation/browser_parity.json</code> in the repository.</p>
+
+    <h2 id="limitations">Limitations of the audit</h2>
+    <p>The joint guarantee applies to one prespecified batch under joint exchangeability, averaging over calibration and audit draws and tie breaking. With a fixed cutoff, the scan alone can test placement when audit positions are exchangeable conditional on the count. Repeated looks, model updates, adaptive windows and serial dependence require a separate analysis. The displayed window is descriptive.</p>
+
+    <h2 id="reproduce">Reproduce the audit</h2>
+    <p>From the repository root, run the example on the bundled scores. Run <code>make all</code> to regenerate the validation outputs and browser tables.</p>
+    <pre><code>uv sync --locked
+uv run --locked conformal-batch-audit audit --plan examples/plan.json \
+  --calibration examples/calibration.csv --batch examples/clustered.csv</code></pre>
+
+    <h2 id="references">References</h2>
+    <ul>
+        <li><a href="https://arxiv.org/abs/2303.02770">Universal distribution of empirical coverage in split conformal prediction</a></li>
+        <li><a href="https://doi.org/10.1239/jap/1389370101">Discrete, continuous and conditional multiple-window scan statistics</a></li>
+        <li><a href="https://proceedings.mlr.press/v266/retzlaff25a.html">Conformal coverage testing via value-at-risk backtesting</a></li>
+    </ul>
+    <footer>ByronLi0207/conformal-batch-audit · MIT licence · citation in <code>CITATION.cff</code></footer>
+</main>
 </body>
 </html>

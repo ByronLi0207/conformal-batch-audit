@@ -3,7 +3,7 @@ UV_CACHE_DIR ?= $(CURDIR)/.cache/uv
 export UV_CACHE_DIR
 RUN = $(UV) run --locked
 
-.PHONY: all sync test benchmark reference-r
+.PHONY: all sync test benchmark reference-r figures
 
 all: sync
 	$(RUN) pytest -q
@@ -26,3 +26,6 @@ benchmark: sync
 reference-r: sync
 	$(RUN) python -B validation/reference.py
 	Rscript --vanilla validation/reference.R
+
+figures:
+	MPLCONFIGDIR="$(CURDIR)/.cache/mpl" $(RUN) --with matplotlib==3.9.4 python -B docs/figures/make_figures.py
