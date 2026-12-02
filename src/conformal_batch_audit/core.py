@@ -86,13 +86,26 @@ def _checked_scores(values: Iterable[Score], label: str) -> tuple[Score, ...]:
     return scores
 
 
+def _check_plan_score_lengths(plan: AuditPlan, calibration_size: int, audit_size: int) -> None:
+    if calibration_size != plan.n_calibration or audit_size != plan.batch_size:
+        raise ValueError(
+            "score lengths must match the audit plan "
+            f"(expected {plan.n_calibration} calibration and {plan.batch_size} audit scores, "
+            f"received {calibration_size} calibration and {audit_size} audit scores)"
+        )
+
+
 def score_batch(
     calibration_scores: Iterable[Score],
     audit_scores: Iterable[Score],
-    rank: int,
+    rank: Union[int, AuditPlan],
     tie_seed: Optional[int] = None,
 ) -> ScoredBatch:
     """Build miss indicators for the fixed calibration order statistic.
+
+    Pass the same AuditPlan used for inference to check both score counts
+    before applying its rank. An integer rank is a score-only option for
+    working with a calibration sample of any size.
 
     Scores are ordered from low conformity penalty to high. An audit score
     larger than the cutoff is a miss. When audit scores equal the cutoff, a
@@ -103,9 +116,13 @@ def score_batch(
     """
     calibration = _checked_scores(calibration_scores, "calibration scores")
     observed = _checked_scores(audit_scores, "audit scores")
-    q = _integer(rank, "rank")
-    if not 1 <= q <= len(calibration):
-        raise ValueError("rank must be between 1 and calibration size")
+    if isinstance(rank, AuditPlan):
+        _check_plan_score_lengths(rank, len(calibration), len(observed))
+        q = rank.rank
+    else:
+        q = _integer(rank, "rank")
+        if not 1 <= q <= len(calibration):
+            raise ValueError("rank must be between 1 and calibration size")
     if tie_seed is not None:
         tie_seed = _integer(tie_seed, "tie seed")
         if tie_seed < 0:

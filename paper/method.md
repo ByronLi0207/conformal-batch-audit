@@ -73,16 +73,19 @@ The count tail $A(K)$ decreases as $K$ grows, but $C_K(S)$ is calibrated against
 
 ### Closed endpoints
 
-For a prediction interval that always covers scores equal to the cutoff, write $K_{\rm closed}$ for the strict-exceedance count. An independent randomized tie completion yields $K_{\rm rand}\ge K_{\rm closed}$ on every draw. Its scan p-value $C$ is at most one, so
+For a prediction interval that always covers scores equal to the cutoff, let $B$ be the positions whose scores strictly exceed it and $T$ the audit positions tied with it. Write $p(S)$ for the ordinary product p-value evaluated with misses at the positions in $S$. The randomized audit has misses at $B\cup U$ for some $U\subseteq T$. Every such $U$ is possible. Within the group tied at the cutoff, place the audit rows in $T\setminus U$ before the tied calibration rows and those in $U$ afterwards. This construction works for any location of rank $q$ among the tied calibration rows.
+
+Taking the maximum over these completions gives the tightest bound that dominates the randomized p-value pointwise over the tie orderings. For every ordering,
 
 $$
-p_{\rm rand}=G_\times\!\left(A(K_{\rm rand})C\right)
-\le G_\times\!\left(A(K_{\rm closed})\right).
+p_{\rm rand}\le
+p_{\rm closed}=\max_{U\subseteq T}p(B\cup U)
+\le G_\times\!\left(A(|B|)\right).
 $$
 
-The right side is then a conservative p-value under joint exchangeability. It removes placement information when any audit score ties the cutoff. With no audit score at the cutoff, the ordinary product p-value already agrees with the closed endpoints. The count tail $A(K_{\rm closed})$ by itself is also conservative, by the same coupling. The Python function `score_closed_batch` returns the literal closed misses, the count tail and the product bound.
+The last inequality holds because adding misses can only decrease the count tail, the scan p-value is at most one, and $G_\times$ is nondecreasing. Since $p_{\rm rand}$ is super-uniform, either bound yields a conservative p-value under joint exchangeability. The implementation uses the maximum over up to $2^{12}$ completions for at most 12 tied audit rows, then uses the count envelope on the right. This choice uses only the observed number of cutoff ties and both branches dominate the randomized p-value on each draw. With no audit tie the sole completion gives the ordinary product p-value. The count tail $A(|B|)$ is also conservative because the randomized count is at least $|B|$. The Python function `score_closed_batch` and CLI option `--closed` retain the literal strict-exceedance labels.
 
-Using the unadjusted joint p-value directly on strict-exceedance bits can exceed the nominal size. In the example with only combined ranks 69 and 70 tied, the exact size is 5.0933% for that shortcut and 4.3475% using the conservative bound, at a nominal 5% level. The exact calculation transfers probability between the two adjacent miss totals on assignments where one member of the tied pair is the cutoff calibrator and the other is an audit score. [Reproducible rank-tie calculation](../validation/r1_examples.json)
+Using the unadjusted joint p-value directly on strict-exceedance bits can exceed the nominal size. With only combined ranks 69 and 70 tied, the exact size is 5.0933% for that shortcut and 4.3475% for the original count envelope, at a nominal 5% level. In the separate clustered example with position 20 tied to the cutoff, both completions flag. Their maximum is approximately $4.43\times10^{-5}$ while the count envelope is 0.37468. [Rank-tie null calculation](../validation/r1_examples.json) · [Exact clustered completions](../validation/r2_closed.json)
 
 ## Size-matched comparisons and fixed thresholds
 
@@ -92,7 +95,7 @@ $$
 \gamma=\frac{\alpha-\Pr_0(p<c)}{\Pr_0(p=c)}.
 $$
 
-For the scan-only comparison, this randomization is calculated within each $K=k$ stratum. Pointwise Monte Carlo intervals for paired power differences use the sample variance of the replicate-level differences of rejection indicators. A common uniform draw couples the decision randomization across methods, keeping each marginal decision rule intact.
+The original matched scan applies this randomization in every $K=k$ stratum, with conditional size $\alpha$ at each $k$. The marginal comparison first mixes the conditional scan p-value distributions using the count masses $b(k)$, then applies one boundary and one boundary probability to the mixture. Both tests spend the same marginal size. The marginal rule can spend different amounts across miss totals, so their power can differ. The cluster study compares both policies and evaluates the pure-cluster power differences exactly by averaging over $K$ and the cluster start. For the archived replay with rare paired disagreements, it uses the total discordance probability to construct an exact conservative interval for the difference. [Exact and simulated comparisons](../validation/r2_study.md)
 
 For an already fitted cutoff with i.i.d. audit misses at probability $p$, the same nonrandomized joint rule has conditional rejection probability
 
@@ -103,8 +106,10 @@ $$
 
 The inner probability still comes from uniform placement. Replacing the binomial weights by $b(k)$ recovers the exact marginal size, which is checked in the study. If calibration is held fixed and ordered placement is the sole question, the conditional scan has a finite-sample conditional guarantee whenever the audit positions are exchangeable given the cutoff and the total. Repeated looks, model updates, dependent batches, windows chosen after reviewing outcomes, and selecting between product and minimum after seeing their values require a different analysis.
 
+For a prospective evaluation, freeze the score model, calibration and audit selection, batch ordering, windows, alarm rule, and missing-outcome policy before the first audit outcome arrives. Record all prespecified eligible batches and report their delays and missingness with the decisions. For time-ordered weather, report the observed alarm and coverage summaries as deployment evidence and assess the temporal dependence before attaching a null-size interpretation. The included weather data are retrospective replays.
+
 ## Conventions in context
 
 The finite-batch coverage distribution supplies the count law. Conditional multi-window scan methods supply the cap-counting construction. Conformal value-at-risk backtesting also asks whether misses cluster, using time-series diagnostics such as Geo-Joint with a different calibration. This project gives one finite-calibration, single-batch joint null and compares two ways of ordering its evidence. [Universal distribution of empirical coverage](https://arxiv.org/abs/2303.02770) · [Conditional multiple-window scans](https://doi.org/10.1239/jap/1389370101) · [Conformal value-at-risk backtesting](https://proceedings.mlr.press/v266/retzlaff25a.html)
 
-[Study design and results](../validation/README.md) · [Cross-design power and longest-run comparison](../validation/r1_study.md) · [Chronological weather replay](../validation/weather.md)
+[Study design and results](../validation/README.md) · [Cross-design power](../validation/r1_study.md) · [Exact cluster comparisons](../validation/r2_study.md) · [Chronological weather replay](../validation/weather.md)

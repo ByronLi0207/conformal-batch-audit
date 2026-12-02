@@ -5,26 +5,20 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import figure_style
-from figure_style import COLORS, finish, label_bars, new_figure, style_axes
+from figure_style import COLORS, SANS, finish, label_bars, new_figure, style_axes
 
 
 FIGURE_DIR = Path(__file__).resolve().parent
 SOURCE = Path("validation/exact.json")
 REPO = FIGURE_DIR.parents[1]
 CREDIT = "ByronLi0207/conformal-batch-audit"
-SUPERSCRIPT = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
-# Matplotlib ships separate regular and bold DejaVu faces. Some system
-# collections resolve both weights to their regular face in raster output.
-SANS = "DejaVu Sans"
 
 
 def p_label(value: float) -> str:
     if value >= 0.001:
         return f"{value:.3f}"
     mantissa, exponent = f"{value:.2e}".split("e")
-    power = str(int(exponent)).translate(SUPERSCRIPT)
-    return f"{mantissa} × 10{power}"
+    return f"{mantissa} × $10^{{{int(exponent)}}}$"
 
 
 def plot_example(results: dict[str, Any]) -> None:
@@ -98,16 +92,16 @@ def plot_cover(results: dict[str, Any]) -> None:
     )
     rates = [100 * joint, 100 * naive]
     cutoff = 100 * alpha
-    centers = [0.14, 0.86]
-    bars = ax.barh(centers, rates, height=0.42, color=[COLORS["neutral"], COLORS["main"]])
+    centers = [0.12, 0.82]
+    bars = ax.barh(centers, rates, height=0.40, color=[COLORS["neutral"], COLORS["main"]])
     label_bars(ax, bars, fmt="{:.2f}%", pad=0.30)
     ax.set_yticks(centers, ["Exact joint audit", "Naive binomial"])
     ax.tick_params(axis="y", labelsize=11.0, colors=COLORS["ink"], pad=10)
     ax.set_xlim(0, 12.7)
-    ax.set_ylim(1.63, -0.63)
+    ax.set_ylim(1.20, -0.43)
     ax.set_xticks([0, 2.5, 5, 7.5, 10], ["0", "2.5", "5", "7.5", "10%"])
     ax.axvline(cutoff, color=COLORS["ink"], linewidth=0.9, linestyle=(0, (4, 3)), zorder=4)
-    ax.text(cutoff + 0.13, -0.45, f"Nominal false-alarm level, {alpha:.0%}",
+    ax.text(cutoff + 0.13, -0.30, f"Nominal false-alarm level, {alpha:.0%}",
             color=COLORS["ink"], fontsize=9.5, family=SANS, va="center")
     finish(
         fig,
@@ -115,12 +109,10 @@ def plot_cover(results: dict[str, Any]) -> None:
         source=SOURCE.as_posix(),
         credit=CREDIT,
         path=FIGURE_DIR / "cover.png",
-        note_size=10.0,
     )
 
 
 def main() -> None:
-    figure_style.SANS = SANS
     results = json.loads((REPO / SOURCE).read_text(encoding="utf-8"))
     plot_example(results)
     plot_cover(results)

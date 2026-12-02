@@ -2,18 +2,19 @@
 
 import argparse
 import csv
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation, MAX_EMAX, MIN_EMIN
 from fractions import Fraction
 import json
 import math
 from pathlib import Path
 from typing import Optional, Sequence, Union, cast
 
-from . import AuditPlan, ExactAudit, score_batch
+from . import AuditPlan, ExactAudit, score_batch, score_closed_batch
 from .core import Score
 
 
 InputScore = Union[Decimal, Score]
+_DECIMAL_OUTPUT_CUTOFF = 10 ** 4300
 
 
 def parse_alpha(value: str) -> Fraction:
@@ -68,8 +69,17 @@ def parse_tie_seed(value: object) -> Optional[int]:
     return code
 
 
+def _unique_plan_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    data: dict[str, object] = {}
+    for key, value in pairs:
+        if key in data:
+            raise ValueError(f"duplicate plan key {key!r}")
+        data[key] = value
+    return data
+
+
 def read_plan(path: Path) -> tuple[AuditPlan, Fraction, Optional[int]]:
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_plan_object)
     required = {"n_calibration", "rank", "batch_size", "windows", "alpha"}
     if not isinstance(data, dict) or not required <= data.keys() <= required | {"tie_seed"}:
         raise ValueError("plan must contain n_calibration, rank, batch_size, windows and alpha. "
@@ -104,48 +114,104 @@ def report_threshold(value: InputScore) -> Union[str, float, int]:
     return value
 
 
+def _exact_rational(value: Fraction) -> tuple[str, Optional[str]]:
+    if max(abs(value.numerator), value.denominator) < _DECIMAL_OUTPUT_CUTOFF:
+        try:
+            return str(value), None
+        except ValueError:
+            # An interpreter may use a lower integer-to-decimal conversion limit.
+            pass
+    return f"{value.numerator:#x}/{value.denominator:#x}", "hex"
+
+
+def _probability_payload(value: Fraction) -> dict:
+    exact, encoding = _exact_rational(value)
+    approximate = float(value)
+    payload = {"exact": exact, "value": approximate}
+    if value > 0 and approximate == 0:
+        context = Context(prec=8, Emin=MIN_EMIN, Emax=MAX_EMAX)
+        positive_approximation = context.divide(value.numerator, value.denominator)
+        payload.update(value=None, scientific=format(positive_approximation, ".7e"))
+    if encoding is not None:
+        payload["exact_encoding"] = encoding
+    return payload
+
+
 def score_report(
     plan: AuditPlan, alpha: Fraction, tie_seed: Optional[int],
     calibration: Sequence[InputScore], batch: Sequence[InputScore],
+    *, closed: bool = False,
 ) -> dict:
+    if closed and tie_seed is not None:
+        raise ValueError("--closed cannot be used with a fixed tie_seed")
     if len(calibration) != plan.n_calibration:
         raise ValueError(f"calibration size {len(calibration)} does not match plan "
                          f"({plan.n_calibration})")
     if len(batch) != plan.batch_size:
         raise ValueError(f"batch size {len(batch)} does not match plan ({plan.batch_size})")
+    distinct = None
     if all(isinstance(score, Decimal) for scores in (calibration, batch) for score in scores):
         # Dense ranks preserve exact decimal equalities without expanding exponents.
         distinct = sorted(set(calibration) | set(batch))
         ranks = {score: i for i, score in enumerate(distinct)}
-        scored = score_batch(
-            (ranks[score] for score in calibration), (ranks[score] for score in batch),
-            plan.rank, tie_seed=tie_seed,
-        )
-        threshold = distinct[int(scored.threshold)]
+        calibration_scores: Sequence[Score] = [ranks[score] for score in calibration]
+        batch_scores: Sequence[Score] = [ranks[score] for score in batch]
     else:
-        scored = score_batch(cast(Sequence[Score], calibration), cast(Sequence[Score], batch),
-                             plan.rank, tie_seed=tie_seed)
-        threshold = scored.threshold
+        calibration_scores = cast(Sequence[Score], calibration)
+        batch_scores = cast(Sequence[Score], batch)
     audit = ExactAudit(plan)
-    stat = audit.evaluate(scored.misses)
-    p_values = {
-        "count": stat.p_count, "scan": stat.p_scan, "product": stat.p_product,
-        "min": stat.p_min, "iid": stat.p_iid,
-    }
+    tie_seed_used = None
+    strongest_window = None
+    exact_size = None
+    size_encoding = None
+    if closed:
+        scored_closed = score_closed_batch(audit, calibration_scores, batch_scores)
+        raw_threshold = scored_closed.threshold
+        misses = scored_closed.misses
+        p_values = {"count": scored_closed.p_count, "product_bound": scored_closed.p_product_bound}
+        product_p = scored_closed.p_product_bound
+        extra = {
+            "tie_mode": "closed",
+            "tied_audit_count": scored_closed.tied_audit_count,
+            "calibration_method": scored_closed.calibration_method,
+        }
+    else:
+        scored = score_batch(calibration_scores, batch_scores, plan, tie_seed=tie_seed)
+        raw_threshold = scored.threshold
+        misses = scored.misses
+        tie_seed_used = scored.tie_seed
+        stat = audit.evaluate(misses)
+        strongest_window = stat.window
+        p_values = {
+            "count": stat.p_count, "scan": stat.p_scan, "product": stat.p_product,
+            "min": stat.p_min, "iid": stat.p_iid,
+        }
+        product_p = stat.p_product
+        extra = {}
+        if tie_seed is None:
+            exact_size, size_encoding = _exact_rational(audit.null_size("product", alpha))
+        if tie_seed is not None or scored.tie_seed is not None:
+            extra["tie_mode"] = "replay" if tie_seed is not None else "random"
+
+    threshold = raw_threshold if distinct is None else distinct[int(raw_threshold)]
+    miss_count = sum(misses)
     report = {
         "plan": plan_payload(plan, alpha, tie_seed), "threshold": report_threshold(threshold),
-        "tie_seed_used": hex(scored.tie_seed) if scored.tie_seed is not None else None,
-        "miss_count": stat.miss_count,
-        "miss_positions": [i for i, miss in enumerate(scored.misses, 1) if miss],
-        "coverage": (plan.batch_size - stat.miss_count) / plan.batch_size,
-        "strongest_window": stat.window,
-        "p_values": {method: {"exact": str(value), "value": float(value)}
-                     for method, value in p_values.items()},
-        "product_alert": stat.p_product <= alpha,
-        "exact_product_size": str(audit.null_size("product", alpha)) if tie_seed is None else None,
+        "tie_seed_used": hex(tie_seed_used) if tie_seed_used is not None else None,
+        "miss_count": miss_count,
+        "miss_positions": [i for i, miss in enumerate(misses, 1) if miss],
+        "coverage": (plan.batch_size - miss_count) / plan.batch_size,
     }
-    if tie_seed is not None or scored.tie_seed is not None:
-        report["tie_mode"] = "replay" if tie_seed is not None else "random"
+    if strongest_window is not None:
+        report["strongest_window"] = strongest_window
+    report.update({
+        "p_values": {method: _probability_payload(value) for method, value in p_values.items()},
+        "product_alert": product_p <= alpha,
+        "exact_product_size": exact_size,
+        **extra,
+    })
+    if size_encoding is not None:
+        report["exact_product_size_encoding"] = size_encoding
     return report
 
 
@@ -155,11 +221,26 @@ def print_report(report: dict) -> None:
           f"({report['coverage']:.1%} covered). Cutoff score {report['threshold']}.")
     verdict = "ALERT" if report["product_alert"] else "No alert"
     replay = report.get("tie_mode") == "replay"
-    decision_type = "recorded tie ordering" if replay else "exact product rule"
+    closed = report.get("tie_mode") == "closed"
+    decision_type = "exact product rule"
+    if replay:
+        decision_type = "recorded tie ordering"
+    elif closed:
+        decision_type = "conservative product upper bound"
     print(f"{verdict} at alpha={plan['alpha']} ({decision_type}).")
+    labels = {"iid": "iid (comparison only)", "product_bound": "product upper bound"}
     for method, result in report["p_values"].items():
-        label = "iid (comparison only)" if method == "iid" else method
-        print(f"  {label:<22} p = {result['value']:.8g}")
+        shown = result.get("scientific")
+        if shown is None:
+            shown = format(result["value"], ".8g")
+        print(f"  {labels.get(method, method):<22} p = {shown}")
+    if closed:
+        ties = report["tied_audit_count"]
+        scores = "score" if ties == 1 else "scores"
+        print(f"{ties} {scores} equal to the cutoff counted as covered. "
+              f"Calibration: {report['calibration_method']}.")
+        print("Scope: one predeclared batch under joint score exchangeability.")
+        return
     start, end, misses = report["strongest_window"]
     print(f"Strongest descriptive window: rows {start}–{end}, {misses} misses.")
     if report["tie_seed_used"] is not None:
@@ -185,6 +266,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     audit.add_argument("--plan", type=Path, required=True)
     audit.add_argument("--calibration", type=Path, required=True)
     audit.add_argument("--batch", type=Path, required=True)
+    audit.add_argument("--closed", action="store_true",
+                       help="cover cutoff ties and use a conservative product upper bound")
     audit.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
     args = parser.parse_args(argv)
 
@@ -202,6 +285,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         plan, alpha, tie_seed = read_plan(args.plan)
         report = score_report(
             plan, alpha, tie_seed, read_scores(args.calibration), read_scores(args.batch),
+            closed=args.closed,
         )
         if args.json:
             print(json.dumps(report, indent=2, allow_nan=False))

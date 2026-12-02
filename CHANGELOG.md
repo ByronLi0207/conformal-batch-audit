@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reject duplicate plan keys, check both input counts in plan-based Python scoring, and serialize extreme positive p-values without rounding them to zero.
+- Expose the closed-endpoint audit through `audit --closed` and tighten its conservative product bound by maximizing over feasible tie completions.
+- Compare conditional and marginal scan matching at equal size and add exact and simulated results for separated and interrupted clusters.
 - Compare CSV scores in exact decimal order and serialize tie replay codes as hexadecimal strings. Label fixed-code reports as descriptive replays.
 - Validate jointly attainable window maxima and add a conservative audit for closed endpoints.
 - Compare operational and exact-size power across designs, including a conditional longest-run comparator.

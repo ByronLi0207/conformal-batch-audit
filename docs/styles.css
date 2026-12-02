@@ -8,6 +8,12 @@
     column-gap: 18px;
 }
 
+.edit-instruction {
+    color: var(--muted);
+    font-size: 14px;
+    margin: 0 0 5px;
+}
+
 .controls input[type="range"] {
     width: clamp(94px, 17vw, 186px);
 }
@@ -153,7 +159,23 @@
     }
 
     .controls {
-        column-gap: 14px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) max-content;
+        column-gap: 10px;
+    }
+
+    .controls label {
+        min-width: 0;
+    }
+
+    .controls select,
+    .controls input[type="range"] {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .controls output {
+        flex: none;
     }
 
     .result-table th,

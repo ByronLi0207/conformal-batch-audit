@@ -1,5 +1,8 @@
 import csv
+from decimal import Decimal
+from fractions import Fraction
 import json
+from math import comb
 from pathlib import Path
 import shutil
 import subprocess
@@ -83,9 +86,100 @@ def test_invalid_alpha_is_reported(capsys: pytest.CaptureFixture[str]) -> None:
     assert "alpha" in capsys.readouterr().err
 
 
-def run_audit(plan: Path, cal: Path, batch: Path, *, as_json: bool = True) -> int:
+def run_audit(
+    plan: Path, cal: Path, batch: Path, *, as_json: bool = True, closed: bool = False,
+) -> int:
     args = ["audit", "--plan", str(plan), "--calibration", str(cal), "--batch", str(batch)]
-    return main(args + (["--json"] if as_json else []))
+    return main(args + (["--json"] if as_json else []) + (["--closed"] if closed else []))
+
+
+@pytest.mark.parametrize("key,new_value", [("rank", 4), ("alpha", "1/100000")])
+def test_plan_rejects_duplicate_keys(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], key: str, new_value: object,
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_plan(plan)
+    original = plan.read_text(encoding="utf-8")
+    plan.write_text(original[:-1] + f", {json.dumps(key)}: {json.dumps(new_value)}}}",
+                    encoding="utf-8")
+    write_scores(cal, [1, 2, 3, 4])
+    write_scores(batch, [0, 5, 6, 2, 1.5])
+    with pytest.raises(SystemExit) as error:
+        run_audit(plan, cal, batch)
+    assert error.value.code == 2
+    assert f"duplicate plan key '{key}'" in capsys.readouterr().err
+
+
+def test_closed_audit_covers_exact_decimal_ties_and_exposes_conservative_bound(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_plan(plan, n_calibration=4, rank=3, batch_size=4, windows=[2], tie_seed=None)
+    write_scores(cal, [0, 1, "1.5000000000000000001", 2])
+    write_scores(batch, ["1.5000000000000000000", "1.50000000000000000010",
+                        "1.5000000000000000002", 2])
+
+    def unexpected_draw(limit: int) -> int:
+        pytest.fail(f"closed scoring drew a random tie code with limit {limit}")
+
+    monkeypatch.setattr(core, "randbelow", unexpected_draw)
+    assert run_audit(plan, cal, batch, closed=True) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["threshold"] == "1.5000000000000000001"
+    assert report["miss_positions"] == [3, 4]
+    assert report["coverage"] == 0.5
+    assert report["tied_audit_count"] == 1
+    assert report["tie_mode"] == "closed"
+    assert report["calibration_method"] == "max-completion"
+    assert report["tie_seed_used"] is report["exact_product_size"] is None
+    assert set(report["p_values"]) == {"count", "product_bound"}
+    bound = Fraction(report["p_values"]["product_bound"]["exact"])
+    assert report["product_alert"] == (bound <= Fraction(1, 20))
+
+    assert run_audit(plan, cal, batch, as_json=False, closed=True) == 0
+    printed = capsys.readouterr().out
+    assert "conservative product upper bound" in printed
+    assert "1 score equal to the cutoff counted as covered" in printed
+
+
+def test_closed_audit_rejects_fixed_replay_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_plan(plan)
+    write_scores(cal, [1, 2, 3, 4])
+    write_scores(batch, [0, 5, 6, 2, 1.5])
+    with pytest.raises(SystemExit) as error:
+        run_audit(plan, cal, batch, closed=True)
+    assert error.value.code == 2
+    assert "--closed cannot be used with a fixed tie_seed" in capsys.readouterr().err
+
+
+def test_large_design_exports_tiny_positive_tail(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_plan(plan, n_calibration=999, rank=999, batch_size=1500, windows=[1], tie_seed=None)
+    write_scores(cal, list(range(999)))
+    write_scores(batch, [1000] * 1500)
+    assert run_audit(plan, cal, batch) == 0
+    report = json.loads(capsys.readouterr().out)
+    product = report["p_values"]["product"]
+    assert product["value"] is None
+    assert 0 < Decimal(product["scientific"]) < Decimal("1e-324")
+    assert Fraction(product["exact"]) == Fraction(1, comb(2499, 999))
+    iid = report["p_values"]["iid"]
+    assert iid["value"] is None
+    assert Decimal(iid["scientific"]) == Decimal("1e-4500")
+    assert iid["exact_encoding"] == "hex"
+    numerator, denominator = iid["exact"].split("/")
+    assert Fraction(int(numerator, 16), int(denominator, 16)) == Fraction(1, 1000 ** 1500)
+    assert report["product_alert"] is True
+
+    assert run_audit(plan, cal, batch, as_json=False) == 0
+    printed = capsys.readouterr().out
+    assert "p = 1.0000000e-4500" in printed
+    assert not any(line.endswith("p = 0") for line in printed.splitlines())
 
 
 @pytest.mark.parametrize("lower,higher", [

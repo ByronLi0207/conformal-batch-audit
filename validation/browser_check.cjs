@@ -22,6 +22,12 @@ assert.throws(() => audit.parseBits("0.1 1 0 0", 5), /binary sequence/);
 assert.throws(() => audit.parseBits("0110", 5), /5 binary values/);
 assert(audit.atMost("1/20", "1/20"));
 assert(!audit.atMost("50000000000000001/1000000000000000000", "1/20"));
+assert.equal(audit.describeWindow({ miss_count: 6, window: [13, 19, 6] }, 40),
+    " and 6 misses across 7 positions in the strongest window (13–19).");
+assert.equal(audit.describeWindow({ miss_count: 1, window: [7, 7, 1] }, 40),
+    " and 1 miss across 1 position in the strongest window (7–7).");
+assert.equal(audit.describeWindow({ miss_count: 0, window: [1, 4, 0] }, 40),
+    ", with all windows tied (showing 1–4).");
 
 if (process.argv[2] === "--unit") {
     console.log("Browser arithmetic unit checks passed.");

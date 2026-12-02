@@ -22,11 +22,11 @@ The table reports product minus minimum power, in percentage points, in the wide
 
 ## Replay of the original pure-clustering experiment
 
-The following values replay the original seed and its 20,000 trials with an unchanged miss total and one contiguous run. The four original matched-size rejection counts were checked against the archived power table. The intervals describe paired Monte Carlo uncertainty for product minus scan in percentage points.
+The following values replay the original seed and its 20,000 trials with an unchanged miss total and one contiguous run. The four original matched-size rejection counts were checked against the archived power table. The matched-size interval describes paired Monte Carlo uncertainty in percentage points. For the ordinary decisions, 2 trials disagreed. The exact power difference and the finite-sample discordance bound are in the [cluster study](r2_study.md#the-original-contiguous-experiment).
 
 | Decision | Product | Scan | Longest run | Product minus scan |
 | --- | ---: | ---: | ---: | ---: |
-| operational | 67.285% | 67.275% | 82.715% | +0.010 [-0.004, +0.024] |
+| operational | 67.285% | 67.275% | 82.715% | +0.010 |
 | size matched | 67.285% | 73.300% | 83.590% | -6.015 [-6.345, -5.685] |
 
 The scan's matched-size advantage in this replay is sensitive to how much of its discrete null mass is used. Its operational rate is close to the product's rate. The new simulations of one contiguous run also agree with analytic power from weighting each possible miss total by its beta-binomial probability. Rankings depend on the alternatives and design. Operational differences also reflect the unequal attained sizes in the first table.

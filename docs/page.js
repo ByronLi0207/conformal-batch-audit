@@ -64,7 +64,7 @@
         const chartRows = selected === "custom"
             ? [...referenceRows, { key: "custom", label: "Edited batch", bits, p: evaluation.p_product }]
             : referenceRows;
-        const rows = chartRows.map((_, i) => (narrow ? 47 : 48) + i * (narrow ? 58 : 46));
+        const rows = chartRows.map((_, i) => (narrow ? 46 : 43) + i * (narrow ? 58 : 53));
         const axis = rows[rows.length - 1] + (narrow ? 35 : 34);
         const height = axis + 42;
         const currentY = rows[chartRows.findIndex(row => row.key === selected)];
@@ -101,7 +101,7 @@
                 const point = x(j + 1);
                 if (value) {
                     svgElement(next, "line", {
-                        x1: point, x2: point, y1: y - 7, y2: y + 7, class: "miss-mark",
+                        x1: point, x2: point, y1: y - 9, y2: y + 9, class: "miss-mark",
                     });
                 } else {
                     svgElement(next, "circle", { cx: point, cy: y, r: 2.1, class: "covered-mark" });
@@ -132,7 +132,7 @@
         }, "Position in the audit batch");
 
         const target = svgElement(next, "rect", {
-            x: left - 5, y: currentY - 9, width: right - left + 10, height: 21,
+            x: left - 5, y: currentY - 12, width: right - left + 10, height: 24,
             fill: "transparent", class: "position-target",
         });
         target.addEventListener("click", event => {
@@ -162,13 +162,10 @@
             value.textContent = probability(p);
             value.title = "Exact fraction " + p;
         }
-        const [start, end, misses] = evaluation.window;
         const coverage = percent(1 - evaluation.miss_count / batch_size, 1);
         const decision = evaluation.flag ? "flags" : "does not flag";
-        const window = evaluation.miss_count > 0 && evaluation.miss_count < batch_size
-            ? " and " + misses + " of " + (end - start + 1) + " misses in the strongest window (" + start + "–" + end + ")."
-            : ", with all windows tied (showing " + start + "–" + end + ").";
-        result.textContent = "The product test " + decision + " at " + percent(alpha) + " with " + coverage + " coverage" + window;
+        result.textContent = "The product test " + decision + " at " + percent(alpha) + " with " + coverage +
+            " coverage" + audit.describeWindow(evaluation, batch_size);
         updatePosition();
     }
 

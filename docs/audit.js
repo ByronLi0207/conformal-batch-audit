@@ -108,7 +108,19 @@
         return Number(n) / Number(d);
     }
 
-    const api = { atMost, bestWindow, parseBits, evaluate, displayNumber };
+    function describeWindow(evaluation, batchSize) {
+        const [start, end, misses] = evaluation.window;
+        const interval = `${start}–${end}`;
+        if (evaluation.miss_count === 0 || evaluation.miss_count === batchSize) {
+            return `, with all windows tied (showing ${interval}).`;
+        }
+        const unit = misses === 1 ? "miss" : "misses";
+        const width = end - start + 1;
+        const positions = width === 1 ? "position" : "positions";
+        return ` and ${misses} ${unit} across ${width} ${positions} in the strongest window (${interval}).`;
+    }
+
+    const api = { atMost, bestWindow, parseBits, evaluate, displayNumber, describeWindow };
     if (typeof module === "object" && module.exports) module.exports = api;
     else root.conformalAudit = api;
 }(globalThis));

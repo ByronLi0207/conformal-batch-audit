@@ -1,12 +1,13 @@
 """Reproduce the reviewed product decision reversals and closed-cutoff null."""
 
 import argparse
+from bisect import bisect_right
 from fractions import Fraction
 import json
 from math import comb
 from pathlib import Path
 
-from conformal_batch_audit import AuditPlan, ExactAudit, score_closed_batch
+from conformal_batch_audit import AuditPlan, ExactAudit
 
 
 ALPHA = Fraction(1, 20)
@@ -56,15 +57,14 @@ def examples() -> dict:
     upper_size = conditional_product_size(audit, upper_calibrator)
     unsafe_closed = baseline + one_orientation * (upper_size - lower_size)
 
-    calibration_ranks = set(range(1, 36)) | {69, 71, 72, 73}
-    scores = [69 if i == 70 else i for i in range(1, 80)]
-    calibration = [score for i, score in enumerate(scores, 1) if i in calibration_ranks]
-    batch = [score for i, score in enumerate(scores, 1) if i not in calibration_ranks]
-    envelope = score_closed_batch(audit, calibration, batch)
-    assert envelope.tied_audit_count == 1 and sum(envelope.misses) == upper_calibrator
-    # The bound on the tied event is constant because it depends on K_closed.
+    # Preserve the original count envelope G(A(K_closed)). Its value on
+    # this event depends only on the strict count, regardless of placement.
+    product_cdf = audit.joint_tails["product"]
+    support = sorted(product_cdf)
+    count_tail = audit.count_tails[upper_calibrator]
+    envelope = product_cdf[support[bisect_right(support, count_tail) - 1]]
     conservative_closed = baseline + one_orientation * (
-        2 * (envelope.p_product_bound <= ALPHA) - lower_size - upper_size
+        2 * (envelope <= ALPHA) - lower_size - upper_size
     )
     assert conservative_closed <= ALPHA < unsafe_closed
     return {
@@ -74,7 +74,7 @@ def examples() -> dict:
             "audited_null_size_with_random_ties": probability(baseline),
             "unsafe_strict_labels_with_randomized_null": probability(unsafe_closed),
             "closed_endpoint_product_bound_size": probability(conservative_closed),
-            "closed_endpoint_bound_on_split_tie": probability(envelope.p_product_bound),
+            "closed_endpoint_bound_on_split_tie": probability(envelope),
         },
     }
 

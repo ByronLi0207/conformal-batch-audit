@@ -174,9 +174,30 @@ def test_maxima_validation_matches_exhaustive_binary_words(widths):
 
 def test_scores_threshold_rank_and_exact_input_precision():
     v = 2 ** 54
-    scored = score_batch([v, v + 1, v + 3], [v + 2, v], 2)
+    plan = AuditPlan(3, 2, 2, (1,))
+    scored = score_batch([v, v + 1, v + 3], [v + 2, v], plan)
     assert scored.threshold == v + 1
     assert scored.misses == (1, 0)
+    assert scored == score_batch([v, v + 1, v + 3], [v + 2, v], rank=2)
+
+
+def test_plan_bound_scoring_rejects_the_wrong_calibration_size():
+    calibration = range(1, 80)
+    observed = [80]
+    assumed = AuditPlan(39, 39, 1, (1,))
+    actual = AuditPlan(79, 39, 1, (1,))
+    with pytest.raises(ValueError, match="match the audit plan"):
+        score_batch(calibration, observed, assumed)
+
+    scored = score_batch(calibration, observed, actual)
+    assert scored.misses == (1,)
+    assert ExactAudit(actual).evaluate(scored.misses).p_count == Fraction(41, 80)
+    assert ExactAudit(assumed).evaluate(scored.misses).p_count == Fraction(1, 40)
+
+
+def test_plan_bound_scoring_rejects_the_wrong_audit_size():
+    with pytest.raises(ValueError, match="match the audit plan"):
+        score_batch([0, 1, 2], [3], AuditPlan(3, 2, 2, (1,)))
 
 
 def test_random_tie_order_is_replayable_and_uniform_over_codes():

@@ -285,6 +285,8 @@ def render_report(design: dict, power: list[dict], paired: list[dict], sizes: di
     alpha = float(Fraction(design["alpha"]))
     target = float(Fraction(design["calibration_coverage"]))
     replay_reps = power[-1]["replicates"]
+    replay_pair = deltas["reference_replay", "pure_clustering", "operational", "scan"]
+    discordances = replay_pair["product_only"] + replay_pair["comparator_only"]
     lines = [
         "# Operational and size-matched power across audit designs",
         "",
@@ -341,8 +343,10 @@ def render_report(design: dict, power: list[dict], paired: list[dict], sizes: di
         "",
         f"The following values replay the original seed and its {replay_reps:,} trials with an unchanged"
         " miss total and one contiguous run. The four original matched-size rejection counts"
-        " were checked against the archived power table. The intervals describe paired Monte"
-        " Carlo uncertainty for product minus scan in percentage points.",
+        " were checked against the archived power table. The matched-size interval describes paired"
+        f" Monte Carlo uncertainty in percentage points. For the ordinary decisions, {discordances:,}"
+        " trials disagreed. The exact power difference and the finite-sample discordance bound are in the"
+        " [cluster study](r2_study.md#the-original-contiguous-experiment).",
         "",
         "| Decision | Product | Scan | Longest run | Product minus scan |",
         "| --- | ---: | ---: | ---: | ---: |",
@@ -350,7 +354,9 @@ def render_report(design: dict, power: list[dict], paired: list[dict], sizes: di
     for mode in MODES:
         key = ("reference_replay", "pure_clustering", mode)
         row = deltas[(*key, "scan")]
-        interval = f"{100 * row['difference']:+.3f} [{100 * row['mc_lower']:+.3f}, {100 * row['mc_upper']:+.3f}]"
+        interval = f"{100 * row['difference']:+.3f}"
+        if mode == "size_matched":
+            interval += f" [{100 * row['mc_lower']:+.3f}, {100 * row['mc_upper']:+.3f}]"
         rates = [f"{estimates[(*key, method)]:.3%}" for method in ("product", "scan", "longest_run")]
         lines.append(f"| {mode.replace('_', ' ')} | {' | '.join(rates)} | {interval} |")
     lines += [

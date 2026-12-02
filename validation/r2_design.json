@@ -1,0 +1,17 @@
+{
+  "plan": {"n_calibration": 39, "rank": 36, "batch_size": 40, "windows": [4, 7], "alpha": "1/20"},
+  "replicates": 20000,
+  "seed": 2026120221,
+  "additive_shift": 0.4,
+  "exact_patterns": [
+    {"id": "one_contiguous_run", "clusters": 1, "gap": 0},
+    {"id": "two_runs_one_gap", "clusters": 2, "gap": 1},
+    {"id": "two_runs_separated", "clusters": 2, "gap": 8}
+  ],
+  "shifted_patterns": [
+    {"id": "one_block", "widths": [8], "gap": 0},
+    {"id": "two_blocks_separated", "widths": [4, 4], "gap": 8},
+    {"id": "four_blocks_interrupted", "widths": [2, 2, 2, 2], "gap": 1},
+    {"id": "four_blocks_separated", "widths": [2, 2, 2, 2], "gap": 8}
+  ]
+}

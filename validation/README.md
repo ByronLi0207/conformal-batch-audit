@@ -6,6 +6,8 @@ The audit uses rational tails and integer word counts. [Exact evidence](exact.js
 
 The [browser check](browser.md) compares exact fractions, the selected window and the alarm decision to the installed Python package. The [scale study](benchmark.md) uses fresh bounded workers for the requested window families and batch sizes. Exact setup, reusable-table latency and total peak process memory are reported independently.
 
+The [closed-endpoint example](r2_closed.json) reproduces the maximum p-value over both completions of one cutoff tie and its original count envelope. Independent labeled permutations in the Python tests verify the bound for several cutoff ties and show why checking just the all-covered and all-missed assignments can miss the maximum.
+
 ## Matched-size simulation
 
 ![Heatmaps of paired product minus minimum p-value power across burst widths, strengths and background shifts](power.svg)
@@ -23,7 +25,7 @@ Two special alternatives fix the question being asked. A pure global uplift pert
 
 This is a prespecified comparison at one calibration and window design. The largest gain and loss summarize the simulated grid. Their intervals describe pointwise Monte Carlo uncertainty and do not adjust for selecting an extreme cell. [Power and marginal MCSE](power.csv) · [Paired differences, MCSE and intervals](paired.csv) · [Machine-readable summary](study.json)
 
-The [cross-design study](r1_study.md) reports ordinary nonrandomized power alongside the equal-size comparisons and adds an exact conditional longest-run baseline. In the original pure contiguous-run replay, the product and scan are nearly tied at their ordinary cutoffs. The matched-size columns answer a different question because each test uses the full nominal size.
+The [cross-design study](r1_study.md) reports ordinary nonrandomized power alongside the equal-size comparisons and adds an exact conditional longest-run baseline. The [cluster study](r2_study.md) calculates ordinary power exactly for the original pure contiguous run. It also compares conditional and marginal scan matching at the same marginal size, examines separated clusters under the same miss-count law, and simulates score shifts with a common shift budget across layouts.
 
 ## Conditional risk and stationary dependence
 

@@ -1,0 +1,24 @@
+{
+  "tied_position": 20,
+  "literal_miss_positions": [
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "alpha": "1/20",
+  "product_if_tie_covered": "591875634602496/13361712659631693665",
+  "product_if_tie_missed": "19162172591/44058280459170670",
+  "product_upper_bound": {
+    "exact": "591875634602496/13361712659631693665",
+    "value": 4.429638996733302e-05
+  },
+  "original_count_envelope": {
+    "exact": "118130311/315281890",
+    "value": 0.374681561950799
+  },
+  "calibration_method": "max-completion",
+  "product_alert": true
+}
