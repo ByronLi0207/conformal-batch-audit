@@ -1,0 +1,22 @@
+{
+  "provider": "Environment and Climate Change Canada",
+  "dataset": "Daily Climate Observations",
+  "catalogue": "https://open.canada.ca/data/en/dataset/5f963c2d-d4ed-5a79-8a31-c9c582ca5098",
+  "license": "https://open.canada.ca/en/open-government-licence-canada",
+  "fetched_date_utc": "2026-12-02",
+  "source_urls": [
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2015&Month=1&Day=1&timeframe=2",
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2016&Month=1&Day=1&timeframe=2",
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2017&Month=1&Day=1&timeframe=2",
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2018&Month=1&Day=1&timeframe=2",
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2019&Month=1&Day=1&timeframe=2",
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2020&Month=1&Day=1&timeframe=2",
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2021&Month=1&Day=1&timeframe=2",
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2022&Month=1&Day=1&timeframe=2",
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2023&Month=1&Day=1&timeframe=2",
+    "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=51442&Year=2024&Month=1&Day=1&timeframe=2"
+  ],
+  "sha256": "28e99006cf0eebc3bf300e3c3cb78f670d914f3d9a44ae06a9e5d4bf57436017",
+  "bytes": 55579,
+  "rows": 3366
+}

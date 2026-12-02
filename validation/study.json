@@ -1,0 +1,378 @@
+{
+  "replicates_per_scenario": 20000,
+  "seed": 2026120201,
+  "scenario_counts": {
+    "additive": 39,
+    "count_preserving": 3,
+    "stationary_dependence": 4
+  },
+  "matched_exact_size": 0.05,
+  "largest_product_gain_vs_min": {
+    "scenario": "additive",
+    "global_shift": 0.0,
+    "burst_width": 12,
+    "burst_shift": 0.4,
+    "cluster_probability": "",
+    "baseline": "min",
+    "product_only": 2602,
+    "baseline_only": 513,
+    "difference": 0.10445,
+    "mcse": 0.0026911655455582216,
+    "mc_lower": 0.09917531553070588,
+    "mc_upper": 0.10972468446929412
+  },
+  "largest_product_loss_vs_min": {
+    "scenario": "additive",
+    "global_shift": 0.1,
+    "burst_width": 2,
+    "burst_shift": 0.4,
+    "cluster_probability": "",
+    "baseline": "min",
+    "product_only": 513,
+    "baseline_only": 1509,
+    "difference": -0.0498,
+    "mcse": 0.002220640574750473,
+    "mc_lower": -0.05415245552651093,
+    "mc_upper": -0.04544754447348907
+  },
+  "size_matched_null": [
+    {
+      "scenario": "additive",
+      "global_shift": 0.0,
+      "burst_width": 0,
+      "burst_shift": 0.0,
+      "cluster_probability": "",
+      "method": "product",
+      "rejects": 1045,
+      "rate": 0.05225,
+      "mcse": 0.0015735300680317487
+    },
+    {
+      "scenario": "additive",
+      "global_shift": 0.0,
+      "burst_width": 0,
+      "burst_shift": 0.0,
+      "cluster_probability": "",
+      "method": "min",
+      "rejects": 1043,
+      "rate": 0.05215,
+      "mcse": 0.0015721065087963982
+    },
+    {
+      "scenario": "additive",
+      "global_shift": 0.0,
+      "burst_width": 0,
+      "burst_shift": 0.0,
+      "cluster_probability": "",
+      "method": "count",
+      "rejects": 1029,
+      "rate": 0.05145,
+      "mcse": 0.0015620963078504476
+    },
+    {
+      "scenario": "additive",
+      "global_shift": 0.0,
+      "burst_width": 0,
+      "burst_shift": 0.0,
+      "cluster_probability": "",
+      "method": "scan",
+      "rejects": 1015,
+      "rate": 0.05075,
+      "mcse": 0.00155200575868777
+    }
+  ],
+  "nonrandomized_dependence": [
+    {
+      "phi": 0.0,
+      "method": "product",
+      "rejects": 966,
+      "rate": 0.0483,
+      "mcse": 0.0015160328162675109
+    },
+    {
+      "phi": 0.0,
+      "method": "min",
+      "rejects": 891,
+      "rate": 0.04455,
+      "mcse": 0.0014588573867928285
+    },
+    {
+      "phi": 0.0,
+      "method": "count",
+      "rejects": 694,
+      "rate": 0.0347,
+      "mcse": 0.0012941389029003032
+    },
+    {
+      "phi": 0.0,
+      "method": "scan",
+      "rejects": 350,
+      "rate": 0.0175,
+      "mcse": 0.0009271933455326349
+    },
+    {
+      "phi": 0.0,
+      "method": "iid",
+      "rejects": 2028,
+      "rate": 0.1014,
+      "mcse": 0.002134455902566272
+    },
+    {
+      "phi": 0.3,
+      "method": "product",
+      "rejects": 1549,
+      "rate": 0.07745,
+      "mcse": 0.0018901256241318988
+    },
+    {
+      "phi": 0.3,
+      "method": "min",
+      "rejects": 1343,
+      "rate": 0.06715,
+      "mcse": 0.0017697581402553288
+    },
+    {
+      "phi": 0.3,
+      "method": "count",
+      "rejects": 900,
+      "rate": 0.045,
+      "mcse": 0.0014658615214269049
+    },
+    {
+      "phi": 0.3,
+      "method": "scan",
+      "rejects": 734,
+      "rate": 0.0367,
+      "mcse": 0.0013295320605385943
+    },
+    {
+      "phi": 0.3,
+      "method": "iid",
+      "rejects": 2306,
+      "rate": 0.1153,
+      "mcse": 0.002258383381979242
+    },
+    {
+      "phi": 0.6,
+      "method": "product",
+      "rejects": 4249,
+      "rate": 0.21245,
+      "mcse": 0.00289236060597568
+    },
+    {
+      "phi": 0.6,
+      "method": "min",
+      "rejects": 3441,
+      "rate": 0.17205,
+      "mcse": 0.002668789964571959
+    },
+    {
+      "phi": 0.6,
+      "method": "count",
+      "rejects": 1678,
+      "rate": 0.0839,
+      "mcse": 0.0019603671849936686
+    },
+    {
+      "phi": 0.6,
+      "method": "scan",
+      "rejects": 2737,
+      "rate": 0.13685,
+      "mcse": 0.00243024769828098
+    },
+    {
+      "phi": 0.6,
+      "method": "iid",
+      "rejects": 3322,
+      "rate": 0.1661,
+      "mcse": 0.0026316419779293687
+    },
+    {
+      "phi": 0.9,
+      "method": "product",
+      "rejects": 9297,
+      "rate": 0.46485,
+      "mcse": 0.0035267866216997026
+    },
+    {
+      "phi": 0.9,
+      "method": "min",
+      "rejects": 8628,
+      "rate": 0.4314,
+      "mcse": 0.0035020996559207164
+    },
+    {
+      "phi": 0.9,
+      "method": "count",
+      "rejects": 4805,
+      "rate": 0.24025,
+      "mcse": 0.003021009247751486
+    },
+    {
+      "phi": 0.9,
+      "method": "scan",
+      "rejects": 7043,
+      "rate": 0.35215,
+      "mcse": 0.0033774278489702783
+    },
+    {
+      "phi": 0.9,
+      "method": "iid",
+      "rejects": 6281,
+      "rate": 0.31405,
+      "mcse": 0.0032819399560321027
+    }
+  ],
+  "conditional_size": [
+    {
+      "fixed_miss_probability": 0.02,
+      "method": "product",
+      "rate": 0.0007836972605211005
+    },
+    {
+      "fixed_miss_probability": 0.05,
+      "method": "product",
+      "rate": 0.008240970770734627
+    },
+    {
+      "fixed_miss_probability": 0.1,
+      "method": "product",
+      "rate": 0.03144909760575809
+    },
+    {
+      "fixed_miss_probability": 0.15,
+      "method": "product",
+      "rate": 0.07684982274169277
+    },
+    {
+      "fixed_miss_probability": 0.2,
+      "method": "product",
+      "rate": 0.2144485836493775
+    },
+    {
+      "fixed_miss_probability": 0.3,
+      "method": "product",
+      "rate": 0.7195555451262358
+    },
+    {
+      "fixed_miss_probability": 0.02,
+      "method": "min",
+      "rate": 0.0005138198978479977
+    },
+    {
+      "fixed_miss_probability": 0.05,
+      "method": "min",
+      "rate": 0.0041003716930508895
+    },
+    {
+      "fixed_miss_probability": 0.1,
+      "method": "min",
+      "rate": 0.017241652435529897
+    },
+    {
+      "fixed_miss_probability": 0.15,
+      "method": "min",
+      "rate": 0.0825299820546313
+    },
+    {
+      "fixed_miss_probability": 0.2,
+      "method": "min",
+      "rate": 0.2804944108100011
+    },
+    {
+      "fixed_miss_probability": 0.3,
+      "method": "min",
+      "rate": 0.8068443632479074
+    },
+    {
+      "fixed_miss_probability": 0.02,
+      "method": "count",
+      "rate": 5.011953851311324e-09
+    },
+    {
+      "fixed_miss_probability": 0.05,
+      "method": "count",
+      "rate": 2.0683305412185263e-05
+    },
+    {
+      "fixed_miss_probability": 0.1,
+      "method": "count",
+      "rate": 0.005063053657834395
+    },
+    {
+      "fixed_miss_probability": 0.15,
+      "method": "count",
+      "rate": 0.06722026138784822
+    },
+    {
+      "fixed_miss_probability": 0.2,
+      "method": "count",
+      "rate": 0.2682228857085159
+    },
+    {
+      "fixed_miss_probability": 0.3,
+      "method": "count",
+      "rate": 0.8040745762228809
+    },
+    {
+      "fixed_miss_probability": 0.02,
+      "method": "scan",
+      "rate": 0.0007740785234042966
+    },
+    {
+      "fixed_miss_probability": 0.05,
+      "method": "scan",
+      "rate": 0.007415632997490755
+    },
+    {
+      "fixed_miss_probability": 0.1,
+      "method": "scan",
+      "rate": 0.02079283201025571
+    },
+    {
+      "fixed_miss_probability": 0.15,
+      "method": "scan",
+      "rate": 0.02614439786136057
+    },
+    {
+      "fixed_miss_probability": 0.2,
+      "method": "scan",
+      "rate": 0.026766212742308258
+    },
+    {
+      "fixed_miss_probability": 0.3,
+      "method": "scan",
+      "rate": 0.01895526181523458
+    },
+    {
+      "fixed_miss_probability": 0.02,
+      "method": "iid",
+      "rate": 1.1112529180168366e-06
+    },
+    {
+      "fixed_miss_probability": 0.05,
+      "method": "iid",
+      "rate": 0.0007115084380675616
+    },
+    {
+      "fixed_miss_probability": 0.1,
+      "method": "iid",
+      "rate": 0.04190194267336369
+    },
+    {
+      "fixed_miss_probability": 0.15,
+      "method": "iid",
+      "rate": 0.24406673702957354
+    },
+    {
+      "fixed_miss_probability": 0.2,
+      "method": "iid",
+      "rate": 0.5628541020125905
+    },
+    {
+      "fixed_miss_probability": 0.3,
+      "method": "iid",
+      "rate": 0.9447171128462571
+    }
+  ]
+}

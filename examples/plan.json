@@ -1,0 +1,11 @@
+{
+  "n_calibration": 39,
+  "rank": 36,
+  "batch_size": 40,
+  "windows": [
+    4,
+    7
+  ],
+  "alpha": "1/20",
+  "tie_seed": null
+}

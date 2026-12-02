@@ -1,0 +1,505 @@
+"""Exact count, scan, and joint inference for one prespecified audit batch."""
+
+from collections import defaultdict
+from dataclasses import asdict, dataclass
+from fractions import Fraction
+from itertools import accumulate
+from math import comb, factorial, isfinite
+from numbers import Integral, Rational, Real
+from secrets import randbelow
+from typing import Iterable, Mapping, NamedTuple, Optional, Sequence, Union
+
+
+Probability = Union[int, float, Fraction]
+Score = Union[int, float, Fraction]
+_ONE = Fraction(1)
+_ZERO = Fraction(0)
+# Conservative bound for the two generations of packed state polynomials.
+_MAX_PACKED_BYTES = 128 * 1024 ** 2
+
+
+def _integer(value: int, label: str) -> int:
+    if not isinstance(value, Integral) or isinstance(value, bool):
+        raise TypeError(f"{label} must be an integer")
+    return int(value)
+
+
+@dataclass(frozen=True)
+class AuditPlan:
+    """Fixed calibration size, one-based threshold rank, and scan geometry."""
+
+    n_calibration: int
+    rank: int
+    batch_size: int
+    windows: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        n = _integer(self.n_calibration, "calibration size")
+        q = _integer(self.rank, "rank")
+        m = _integer(self.batch_size, "batch size")
+        widths = tuple(_integer(w, "window width") for w in self.windows)
+        if not 1 <= q <= n:
+            raise ValueError("rank must be between 1 and calibration size")
+        if m < 1:
+            raise ValueError("batch size must be positive")
+        if not widths or any(not 1 <= w <= m for w in widths):
+            raise ValueError("provide at least one window width between 1 and batch size")
+        if len(set(widths)) != len(widths):
+            raise ValueError("window widths must be distinct")
+        object.__setattr__(self, "n_calibration", n)
+        object.__setattr__(self, "rank", q)
+        object.__setattr__(self, "batch_size", m)
+        object.__setattr__(self, "windows", tuple(sorted(widths)))
+
+
+@dataclass(frozen=True)
+class AuditResult:
+    """Exact p-values and the most extreme window's one-based inclusive coordinates."""
+
+    miss_count: int
+    window: tuple[int, int, int]
+    p_count: Fraction
+    p_scan: Fraction
+    p_product: Fraction
+    p_min: Fraction
+    p_iid: Fraction
+
+
+class ScoredBatch(NamedTuple):
+    """Ordered misses, numerical cutoff, and optional tie-randomization replay code."""
+
+    misses: tuple[int, ...]
+    threshold: Score
+    tie_seed: Optional[int]
+
+
+def _checked_scores(values: Iterable[Score], label: str) -> tuple[Score, ...]:
+    scores = tuple(values)
+    if not scores:
+        raise ValueError(f"{label} must contain at least one score")
+    for value in scores:
+        if not isinstance(value, Real) or isinstance(value, bool):
+            raise TypeError(f"{label} must contain real numbers")
+        if not isinstance(value, Rational) and not isfinite(value):
+            raise ValueError(f"{label} must contain finite scores")
+    return scores
+
+
+def score_batch(
+    calibration_scores: Iterable[Score],
+    audit_scores: Iterable[Score],
+    rank: int,
+    tie_seed: Optional[int] = None,
+) -> ScoredBatch:
+    """Build miss indicators for the fixed calibration order statistic.
+
+    Scores are ordered from low conformity penalty to high. An audit score
+    larger than the cutoff is a miss. When audit scores equal the cutoff, a
+    uniform random permutation orders all calibration and audit scores tied
+    there. The returned code replays that permutation. A supplied code
+    identifies a fixed draw, and the exact randomized-score guarantee
+    averages over independently drawn codes, as well as over the scores.
+    """
+    calibration = _checked_scores(calibration_scores, "calibration scores")
+    observed = _checked_scores(audit_scores, "audit scores")
+    q = _integer(rank, "rank")
+    if not 1 <= q <= len(calibration):
+        raise ValueError("rank must be between 1 and calibration size")
+    if tie_seed is not None:
+        tie_seed = _integer(tie_seed, "tie seed")
+        if tie_seed < 0:
+            raise ValueError("tie seed must be nonnegative")
+
+    cutoff = sorted(calibration)[q - 1]
+    misses = [int(score > cutoff) for score in observed]
+    tied_audit = [i for i, score in enumerate(observed) if score == cutoff]
+    if not tied_audit:
+        return ScoredBatch(tuple(misses), cutoff, tie_seed)
+
+    below = sum(score < cutoff for score in calibration)
+    tied_calibration = sum(score == cutoff for score in calibration)
+    size = tied_calibration + len(tied_audit)
+    permutations = factorial(size)
+    code = randbelow(permutations) if tie_seed is None else tie_seed
+    # The mixed-radix swap codes enumerate permutations bijectively. A larger
+    # replay code reuses its residue for the current tied group.
+    remainder = code
+    order = list(range(size))
+    for width in range(size, 1, -1):
+        remainder, j = divmod(remainder, width)
+        i = width - 1
+        order[i], order[j] = order[j], order[i]
+
+    calibration_seen = 0
+    threshold_position = 0
+    for position, item in enumerate(order):
+        if item < tied_calibration:
+            calibration_seen += 1
+            if calibration_seen == q - below:
+                threshold_position = position
+                break
+    for item in order[threshold_position + 1:]:
+        if item >= tied_calibration:
+            misses[tied_audit[item - tied_calibration]] = 1
+    return ScoredBatch(tuple(misses), cutoff, code)
+
+
+def _choose(n: int, k: int) -> int:
+    return comb(n, k) if 0 <= k <= n else 0
+
+
+def _upper_sums(masses: Sequence[Fraction]) -> tuple[Fraction, ...]:
+    return tuple(reversed(tuple(accumulate(reversed(masses)))))
+
+
+def _beta_binomial_mass(n: int, q: int, m: int) -> tuple[Fraction, ...]:
+    pooled = comb(n + m, n)
+    return tuple(
+        Fraction(comb(q - 1 + m - k, q - 1) * comb(n - q + k, n - q), pooled)
+        for k in range(m + 1)
+    )
+
+
+def _binomial_mass(n: int, q: int, m: int) -> tuple[Fraction, ...]:
+    miss = n + 1 - q
+    denominator = (n + 1) ** m
+    return tuple(
+        Fraction(comb(m, k) * miss ** k * q ** (m - k), denominator)
+        for k in range(m + 1)
+    )
+
+
+def _local_tails(m: int, k: int, width: int) -> tuple[Fraction, ...]:
+    combinations = comb(m, width)
+    mass = tuple(
+        Fraction(_choose(k, j) * _choose(m - k, width - j), combinations)
+        for j in range(width + 1)
+    )
+    return _upper_sums(mass)
+
+
+def _implied_cap(width: int, shorter_or_longer: int, cap: int) -> int:
+    blocks, remainder = divmod(width, shorter_or_longer)
+    return blocks * cap + min(remainder, cap)
+
+
+def _cap_signature(
+    widths: tuple[int, ...], caps: tuple[int, ...]
+) -> tuple[tuple[int, int], ...]:
+    if min(caps) <= 0:
+        # Every position is in at least one complete window of each width.
+        return ((1, -1 if min(caps) < 0 else 0),)
+    active = tuple((w, c) for w, c in zip(widths, caps) if c < w)
+    return tuple(
+        (w, cap)
+        for w, cap in active
+        if not any(w != source and _implied_cap(w, source, limit) <= cap
+                   for source, limit in active)
+    )
+
+
+def _compress_transitions(
+    transitions: tuple[tuple[int, int], ...]
+) -> tuple[list[int], tuple[tuple[int, int], ...]]:
+    """Group suffixes that accept exactly the same future continuations."""
+    # All regular states are accepting. The rejecting sink uses index -1.
+    labels = [0] * len(transitions) + [-1]
+    size = 1
+    while True:
+        classes: dict[tuple[int, int, int], int] = {}
+        representatives = []
+        next_labels = []
+        for state, (zero, one) in enumerate(transitions):
+            signature = (labels[state], labels[zero], labels[one])
+            if signature not in classes:
+                classes[signature] = len(classes)
+                representatives.append((zero, one))
+            next_labels.append(classes[signature])
+        next_labels.append(-1)
+        if len(classes) == size:
+            compressed = tuple((next_labels[zero], next_labels[one])
+                               for zero, one in representatives)
+            return next_labels[:-1], compressed
+        labels = next_labels
+        size = len(classes)
+
+
+def _capped_counts(m: int, signature: tuple[tuple[int, int], ...]) -> tuple[int, ...]:
+    """Count length-m binary words by total under all sliding-window caps."""
+    if signature == ((1, -1),):
+        return (0,) * (m + 1)
+    if signature == ((1, 0),):
+        return (1,) + (0,) * m
+    active = [(w, cap) for w, cap in signature if w < m]
+    whole_cap = next((cap for w, cap in signature if w == m), m)
+    if not active:
+        return tuple(comb(m, k) if k <= whole_cap else 0 for k in range(m + 1))
+
+    history = active[-1][0] - 1
+    number_states = 1 << history
+    mask = number_states - 1
+    workspace_error = (
+        "window state table exceeds the 128 MiB exact-workspace budget; "
+        "use shorter windows or a smaller batch"
+    )
+    if number_states * 256 > _MAX_PACKED_BYTES:
+        raise ValueError(workspace_error)
+    # Every coefficient is at most 2**m. One extra bit leaves a no-carry
+    # radix, so additions and 1-bit degree shifts work on whole polynomials.
+    coefficient_bytes = (m + 8) // 8
+    shift = 8 * coefficient_bytes
+    degree_bound = min(_implied_cap(m, w, cap) for w, cap in active)
+    encoded_length = (max(history, degree_bound) + 1) * coefficient_bytes
+
+    popcount = [bin(word).count("1") for word in range(number_states * 2)]
+    constraints = [(w, (1 << w) - 1, cap) for w, cap in active]
+    # Until the longest history is full, a cap can be checked only for a
+    # completed window. Each distinct suffix here is a single whole prefix.
+    allowed = [0]
+    for length in range(1, history + 1):
+        eligible = [(w_mask, cap) for w, w_mask, cap in constraints if w <= length]
+        allowed = [
+            extension
+            for prefix in allowed
+            for extension in ((prefix << 1), (prefix << 1) | 1)
+            if all(popcount[extension & w_mask] <= cap for w_mask, cap in eligible)
+        ]
+
+    # Once a full suffix exists, the same transitions apply at each position.
+    destination = [
+        (extension & mask)
+        if all(popcount[extension & w_mask] <= cap for _, w_mask, cap in constraints)
+        else -1
+        for extension in range(number_states * 2)
+    ]
+    transitions = tuple(zip(destination[0::2], destination[1::2]))
+    labels, transitions = _compress_transitions(transitions)
+    if 2 * len(transitions) * (encoded_length + 128) > _MAX_PACKED_BYTES:
+        raise ValueError(workspace_error)
+    generation = [0] * len(transitions)
+    for prefix in allowed:
+        generation[labels[prefix]] += 1 << (popcount[prefix] * shift)
+    for _ in range(history, m):
+        following = [0] * len(transitions)
+        for state_value, (zero_dest, one_dest) in zip(generation, transitions):
+            if state_value:
+                if zero_dest >= 0:
+                    following[zero_dest] += state_value
+                if one_dest >= 0:
+                    following[one_dest] += state_value << shift
+        generation = following
+
+    encoded = sum(generation).to_bytes(encoded_length, byteorder="little")
+    return tuple(
+        int.from_bytes(encoded[k * coefficient_bytes:(k + 1) * coefficient_bytes], "little")
+        if k <= whole_cap else 0
+        for k in range(m + 1)
+    )
+
+
+def _cdf(masses: Mapping[Fraction, Fraction]) -> dict[Fraction, Fraction]:
+    result = {}
+    total = _ZERO
+    for value, mass in sorted(masses.items()):
+        total += mass
+        result[value] = total
+    return result
+
+
+def _probability(value: Probability) -> Fraction:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise TypeError("alpha must be a real probability")
+    if isinstance(value, float):
+        if not isfinite(value):
+            raise ValueError("alpha must be finite")
+        # Use decimal input semantics at common thresholds such as 0.05.
+        p = Fraction(str(value))
+    else:
+        p = Fraction(value)
+    if not 0 <= p <= 1:
+        raise ValueError("alpha must be between 0 and 1")
+    return p
+
+
+class ExactAudit:
+    """Precompute and reuse all null distributions for an audit design.
+
+    The beta-binomial upper tail tests excess misses. The scan tail conditions
+    on total misses and accounts for overlapping windows. Product and minimum
+    combine those two component p-values and are each recalibrated over the
+    same discrete joint null. The i.i.d. binomial tail is a comparison.
+    """
+
+    def __init__(self, plan: AuditPlan):
+        if not isinstance(plan, AuditPlan):
+            raise TypeError("plan must be an AuditPlan")
+        self.plan = plan
+        n, q, m, widths = plan.n_calibration, plan.rank, plan.batch_size, plan.windows
+        self.count_mass = _beta_binomial_mass(n, q, m)
+        self.count_tails = _upper_sums(self.count_mass)
+        self.iid_tails = _upper_sums(_binomial_mass(n, q, m))
+        self.local_tails = tuple(
+            {w: _local_tails(m, k, w) for w in widths}
+            for k in range(m + 1)
+        )
+        conditional = []
+        products: dict[Fraction, Fraction] = defaultdict(Fraction)
+        minima: dict[Fraction, Fraction] = defaultdict(Fraction)
+        caps_cache: dict[tuple[tuple[int, int], ...], tuple[int, ...]] = {}
+        for k, local_row in enumerate(self.local_tails):
+            available = comb(m, k)
+            previous = available
+            levels = sorted({p for tails in local_row.values() for p in tails if p > 0})
+            row = {}
+            count_p = self.count_tails[k]
+            for level in levels:
+                caps = tuple(
+                    next((j - 1 for j, p in enumerate(local_row[w]) if p <= level), w)
+                    for w in widths
+                )
+                signature = _cap_signature(widths, caps)
+                if signature not in caps_cache:
+                    caps_cache[signature] = _capped_counts(m, signature)
+                survivors = caps_cache[signature][k]
+                if survivors < previous:
+                    scan_p = Fraction(available - survivors, available)
+                    row[level] = scan_p
+                    mass = self.count_mass[k] * Fraction(previous - survivors, available)
+                    products[count_p * scan_p] += mass
+                    minima[min(count_p, scan_p)] += mass
+                previous = survivors
+                if survivors == 0:
+                    break
+            if previous != 0:
+                raise ArithmeticError("scan support did not exhaust the conditional mass")
+            conditional.append(row)
+        self.scan_tails = tuple(conditional)
+        self.joint_tails = {"product": _cdf(products), "min": _cdf(minima)}
+        if any(next(reversed(row.values())) != _ONE for row in self.joint_tails.values()):
+            raise ArithmeticError("joint null mass did not sum to one")
+
+    def _pvalues(self, k: int, raw: Fraction) -> dict[str, Fraction]:
+        count = self.count_tails[k]
+        scan = self.scan_tails[k][raw]
+        return {
+            "count": count,
+            "scan": scan,
+            "product": self.joint_tails["product"][count * scan],
+            "min": self.joint_tails["min"][min(count, scan)],
+            "iid": self.iid_tails[k],
+        }
+
+    def evaluate(self, misses: Iterable[int]) -> AuditResult:
+        """Evaluate one ordered batch. Window ties use shorter, then leftmost."""
+        bits = tuple(misses)
+        m = self.plan.batch_size
+        if len(bits) != m:
+            raise ValueError(f"expected {m} miss indicators; received {len(bits)}")
+        if any(not isinstance(b, Integral) or b not in (0, 1) for b in bits):
+            raise ValueError("miss indicators must be binary integers (0 or 1)")
+        prefix = tuple(accumulate((int(b) for b in bits), initial=0))
+        k = prefix[-1]
+        row = self.local_tails[k]
+        best = (_ONE, m + 1, m + 1, 0)
+        for width in self.plan.windows:
+            tails = row[width]
+            for start in range(m - width + 1):
+                observed = prefix[start + width] - prefix[start]
+                candidate = (tails[observed], width, start, observed)
+                if candidate < best:
+                    best = candidate
+        raw, width, start, observed = best
+        p = self._pvalues(k, raw)
+        return AuditResult(k, (start + 1, start + width, observed), p["count"],
+                           p["scan"], p["product"], p["min"], p["iid"])
+
+    def pvalues_for_maxima(self, miss_count: int, maxima: Sequence[int]) -> dict[str, Fraction]:
+        """Evaluate from precomputed per-width maximum counts in canonical window order."""
+        k = _integer(miss_count, "miss count")
+        m = self.plan.batch_size
+        widths = self.plan.windows
+        if not 0 <= k <= m:
+            raise ValueError("miss count must be between 0 and batch size")
+        if len(maxima) != len(widths):
+            raise ValueError("provide one maximum count per window width")
+        counts = tuple(_integer(value, "window maximum") for value in maxima)
+        for w, value in zip(widths, counts):
+            if not max(0, k - (m - w)) <= value <= min(w, k):
+                raise ValueError("window maximum is inconsistent with batch miss count")
+        raw = min(self.local_tails[k][w][value] for w, value in zip(widths, counts))
+        if raw not in self.scan_tails[k]:
+            raise ValueError("window maxima do not give an attainable scan score")
+        return self._pvalues(k, raw)
+
+    def null_size(self, method: str = "product", alpha: Probability = Fraction(1, 20)) -> Fraction:
+        """Return the attained probability of reporting p <= alpha under the audit null."""
+        threshold = _probability(alpha)
+        if method == "count":
+            return max((p for p in self.count_tails if p <= threshold), default=_ZERO)
+        if method == "scan":
+            return sum(
+                (mass * max((p for p in row.values() if p <= threshold), default=_ZERO)
+                 for mass, row in zip(self.count_mass, self.scan_tails)),
+                _ZERO,
+            )
+        if method == "iid":
+            return sum(
+                (mass for mass, p in zip(self.count_mass, self.iid_tails) if p <= threshold),
+                _ZERO,
+            )
+        if method not in self.joint_tails:
+            raise ValueError(f"unknown method: {method}")
+        support = self.joint_tails[method].values()
+        return max((p for p in support if p <= threshold), default=_ZERO)
+
+    def boundary(
+        self,
+        method: str,
+        alpha: Probability,
+        miss_count: Optional[int] = None,
+    ) -> tuple[Fraction, Fraction]:
+        """Return a critical p-value and probability of rejecting at equality.
+
+        Rejection below the boundary is automatic. Rejection at equality uses
+        independent auxiliary randomness. The scan boundary is conditional
+        on total misses, and the other calibrated boundaries are marginal.
+        """
+        threshold = _probability(alpha)
+        if method == "scan":
+            if miss_count is None:
+                raise ValueError("scan boundary requires miss count")
+            k = _integer(miss_count, "miss count")
+            if not 0 <= k <= self.plan.batch_size:
+                raise ValueError("miss count must be between 0 and batch size")
+            support: Iterable[Fraction] = self.scan_tails[k].values()
+        elif method == "count":
+            support = reversed(self.count_tails)
+        elif method in self.joint_tails:
+            support = self.joint_tails[method].values()
+        else:
+            raise ValueError(f"exact-size boundary is unavailable for {method}")
+        previous = _ZERO
+        for p in support:
+            if p >= threshold:
+                return p, (threshold - previous) / (p - previous)
+            previous = p
+        raise ArithmeticError("null support did not reach one")
+
+    def export_tables(self) -> dict:
+        """Return JSON-ready tables, preserving rational values as canonical strings."""
+        def strings(row: Mapping[Fraction, Fraction]) -> dict[str, str]:
+            return {str(key): str(value) for key, value in row.items()}
+
+        design = asdict(self.plan)
+        design["windows"] = list(self.plan.windows)
+        return {
+            "plan": design,
+            "count_tails": [str(p) for p in self.count_tails],
+            "iid_tails": [str(p) for p in self.iid_tails],
+            "local_tails": [
+                {str(w): [str(p) for p in tails] for w, tails in row.items()}
+                for row in self.local_tails
+            ],
+            "scan_tails": [strings(row) for row in self.scan_tails],
+            "joint_tails": {name: strings(row) for name, row in self.joint_tails.items()},
+        }

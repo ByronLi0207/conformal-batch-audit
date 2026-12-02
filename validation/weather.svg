@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="480" viewBox="0 0 1080 480" role="img" aria-labelledby="title desc">
+<title id="title">One fixed chronological temperature audit</title>
+<desc id="desc">Daily observed maximum temperature, a seasonal baseline, its calibrated interval, and the strongest exploratory window. Daily dependence makes p-values descriptive.</desc>
+<rect width="1080" height="480" rx="14" fill="#f7f8f4"/>
+<g font-family="system-ui, sans-serif" fill="#152f31">
+<text x="52" y="43" font-size="15" font-weight="700" letter-spacing="1.4" fill="#315e61">PUBLIC WEATHER REPLAY</text>
+<text x="52" y="79" font-size="29" font-weight="700">A fixed seasonal interval across one audit batch</text>
+<text x="80" y="105" font-size="13">Daily maximum temperature (°C)</text>
+<rect x="646.40" y="118" width="94.40" height="260" fill="#faebd9"/>
+<line x1="80" x2="1024" y1="378.00" y2="378.00" stroke="#d4e0dd"/>
+<text x="67" y="382.00" font-size="12" text-anchor="end">15</text>
+<line x1="80" x2="1024" y1="291.33" y2="291.33" stroke="#d4e0dd"/>
+<text x="67" y="295.33" font-size="12" text-anchor="end">20</text>
+<line x1="80" x2="1024" y1="204.67" y2="204.67" stroke="#d4e0dd"/>
+<text x="67" y="208.67" font-size="12" text-anchor="end">25</text>
+<line x1="80" x2="1024" y1="118.00" y2="118.00" stroke="#d4e0dd"/>
+<text x="67" y="122.00" font-size="12" text-anchor="end">30</text>
+<polygon points="91.80,142.65 115.40,141.74 139.00,140.88 162.60,140.08 186.20,139.33 209.80,138.64 233.40,137.99 257.00,137.41 280.60,136.88 304.20,136.40 327.80,135.98 351.40,135.62 375.00,135.32 398.60,135.08 422.20,134.89 445.80,134.76 469.40,134.70 493.00,134.69 516.60,134.74 540.20,134.85 563.80,135.03 587.40,135.26 611.00,135.56 634.60,135.91 658.20,136.33 681.80,136.81 705.40,137.35 729.00,137.95 752.60,138.62 776.20,139.34 799.80,140.13 823.40,140.98 847.00,141.88 870.60,142.85 894.20,143.88 917.80,144.97 941.40,146.12 965.00,147.33 988.60,148.59 1012.20,149.92 1012.20,342.36 988.60,341.03 965.00,339.77 941.40,338.56 917.80,337.41 894.20,336.32 870.60,335.29 847.00,334.32 823.40,333.41 799.80,332.57 776.20,331.78 752.60,331.06 729.00,330.39 705.40,329.79 681.80,329.25 658.20,328.77 634.60,328.35 611.00,328.00 587.40,327.70 563.80,327.47 540.20,327.29 516.60,327.18 493.00,327.13 469.40,327.13 445.80,327.20 422.20,327.33 398.60,327.51 375.00,327.76 351.40,328.06 327.80,328.42 304.20,328.84 280.60,329.32 257.00,329.85 233.40,330.43 209.80,331.07 186.20,331.77 162.60,332.52 139.00,333.32 115.40,334.18 91.80,335.08" fill="#afceca" fill-opacity=".62"/>
+<polyline points="91.80,238.87 115.40,237.96 139.00,237.10 162.60,236.30 186.20,235.55 209.80,234.86 233.40,234.21 257.00,233.63 280.60,233.10 304.20,232.62 327.80,232.20 351.40,231.84 375.00,231.54 398.60,231.30 422.20,231.11 445.80,230.98 469.40,230.91 493.00,230.91 516.60,230.96 540.20,231.07 563.80,231.25 587.40,231.48 611.00,231.78 634.60,232.13 658.20,232.55 681.80,233.03 705.40,233.57 729.00,234.17 752.60,234.84 776.20,235.56 799.80,236.35 823.40,237.20 847.00,238.10 870.60,239.07 894.20,240.10 917.80,241.19 941.40,242.34 965.00,243.55 988.60,244.81 1012.20,246.14" fill="none" stroke="#408985" stroke-dasharray="6 5" stroke-width="1.7"/>
+<circle cx="91.80" cy="208.13" r="2.8" fill="#18484c"/>
+<line x1="91.80" y1="208.13" x2="115.40" y2="241.07" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="115.40" cy="241.07" r="2.8" fill="#18484c"/>
+<line x1="115.40" y1="241.07" x2="139.00" y2="246.27" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="139.00" cy="246.27" r="2.8" fill="#18484c"/>
+<line x1="139.00" y1="246.27" x2="162.60" y2="228.93" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="162.60" cy="228.93" r="2.8" fill="#18484c"/>
+<line x1="162.60" y1="228.93" x2="186.20" y2="204.67" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="186.20" cy="204.67" r="2.8" fill="#18484c"/>
+<line x1="186.20" y1="204.67" x2="209.80" y2="239.33" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="209.80" cy="239.33" r="2.8" fill="#18484c"/>
+<line x1="209.80" y1="239.33" x2="233.40" y2="213.33" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="233.40" cy="213.33" r="2.8" fill="#18484c"/>
+<line x1="233.40" y1="213.33" x2="257.00" y2="150.93" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="257.00" cy="150.93" r="2.8" fill="#18484c"/>
+<line x1="257.00" y1="150.93" x2="280.60" y2="182.13" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="280.60" cy="182.13" r="2.8" fill="#18484c"/>
+<line x1="280.60" y1="182.13" x2="304.20" y2="168.27" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="304.20" cy="168.27" r="2.8" fill="#18484c"/>
+<line x1="304.20" y1="168.27" x2="327.80" y2="183.87" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="327.80" cy="183.87" r="2.8" fill="#18484c"/>
+<line x1="327.80" y1="183.87" x2="351.40" y2="242.80" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="351.40" cy="242.80" r="2.8" fill="#18484c"/>
+<line x1="351.40" y1="242.80" x2="375.00" y2="248.00" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="375.00" cy="248.00" r="2.8" fill="#18484c"/>
+<line x1="375.00" y1="248.00" x2="398.60" y2="256.67" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="398.60" cy="256.67" r="2.8" fill="#18484c"/>
+<line x1="398.60" y1="256.67" x2="422.20" y2="225.47" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="422.20" cy="225.47" r="2.8" fill="#18484c"/>
+<line x1="422.20" y1="225.47" x2="445.80" y2="263.60" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="445.80" cy="263.60" r="2.8" fill="#18484c"/>
+<line x1="445.80" y1="263.60" x2="469.40" y2="268.80" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="469.40" cy="268.80" r="2.8" fill="#18484c"/>
+<line x1="469.40" y1="268.80" x2="493.00" y2="267.07" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="493.00" cy="267.07" r="2.8" fill="#18484c"/>
+<line x1="493.00" y1="267.07" x2="516.60" y2="254.93" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="516.60" cy="254.93" r="2.8" fill="#18484c"/>
+<line x1="516.60" y1="254.93" x2="540.20" y2="324.27" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="540.20" cy="324.27" r="2.8" fill="#18484c"/>
+<line x1="540.20" y1="324.27" x2="563.80" y2="270.53" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="563.80" cy="270.53" r="2.8" fill="#18484c"/>
+<line x1="563.80" y1="270.53" x2="587.40" y2="260.13" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="587.40" cy="260.13" r="2.8" fill="#18484c"/>
+<line x1="587.40" y1="260.13" x2="611.00" y2="225.47" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="611.00" cy="225.47" r="2.8" fill="#18484c"/>
+<line x1="611.00" y1="225.47" x2="634.60" y2="176.93" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="634.60" cy="176.93" r="2.8" fill="#18484c"/>
+<line x1="634.60" y1="176.93" x2="658.20" y2="218.53" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="658.20" cy="218.53" r="2.8" fill="#18484c"/>
+<line x1="658.20" y1="218.53" x2="681.80" y2="171.73" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="681.80" cy="171.73" r="2.8" fill="#18484c"/>
+<line x1="681.80" y1="171.73" x2="705.40" y2="180.40" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="705.40" cy="180.40" r="2.8" fill="#18484c"/>
+<circle cx="729.00" cy="385" r="3" fill="none" stroke="#6f6460"/>
+<circle cx="752.60" cy="235.87" r="2.8" fill="#18484c"/>
+<line x1="752.60" y1="235.87" x2="776.20" y2="211.60" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="776.20" cy="211.60" r="2.8" fill="#18484c"/>
+<line x1="776.20" y1="211.60" x2="799.80" y2="171.73" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="799.80" cy="171.73" r="2.8" fill="#18484c"/>
+<line x1="799.80" y1="171.73" x2="823.40" y2="204.67" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="823.40" cy="204.67" r="2.8" fill="#18484c"/>
+<line x1="823.40" y1="204.67" x2="847.00" y2="261.87" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="847.00" cy="261.87" r="2.8" fill="#18484c"/>
+<line x1="847.00" y1="261.87" x2="870.60" y2="306.93" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="870.60" cy="306.93" r="2.8" fill="#18484c"/>
+<line x1="870.60" y1="306.93" x2="894.20" y2="274.00" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="894.20" cy="274.00" r="2.8" fill="#18484c"/>
+<circle cx="917.80" cy="385" r="3" fill="none" stroke="#6f6460"/>
+<circle cx="941.40" cy="222.00" r="2.8" fill="#18484c"/>
+<line x1="941.40" y1="222.00" x2="965.00" y2="254.93" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="965.00" cy="254.93" r="2.8" fill="#18484c"/>
+<line x1="965.00" y1="254.93" x2="988.60" y2="227.20" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="988.60" cy="227.20" r="2.8" fill="#18484c"/>
+<line x1="988.60" y1="227.20" x2="1012.20" y2="230.67" stroke="#18484c" stroke-width="2.3"/>
+<circle cx="1012.20" cy="230.67" r="2.8" fill="#18484c"/>
+<text x="91.80" y="401" font-size="12" text-anchor="middle">07-10</text>
+<text x="304.20" y="401" font-size="12" text-anchor="middle">07-19</text>
+<text x="540.20" y="401" font-size="12" text-anchor="middle">07-29</text>
+<text x="776.20" y="401" font-size="12" text-anchor="middle">08-08</text>
+<text x="1012.20" y="401" font-size="12" text-anchor="middle">08-18</text>
+<circle cx="86" cy="427" r="4" fill="#18484c"/><text x="98" y="432" font-size="13">Observed</text>
+<rect x="184" y="421" width="19" height="12" rx="2" fill="#afceca"/><text x="213" y="432" font-size="13">Seasonal forecast interval</text>
+<circle cx="417" cy="427" r="5" fill="#ab4e27"/><text x="429" y="432" font-size="13">Miss</text>
+<rect x="498" y="421" width="19" height="12" rx="2" fill="#faebd9" stroke="#d4b18e"/><text x="527" y="432" font-size="13">Window in the smallest-p completion</text>
+<circle cx="865" cy="427" r="4" fill="none" stroke="#6f6460"/><text x="877" y="432" font-size="13">Unknown</text>
+<text x="80" y="458" font-size="12" fill="#496667">Source observations and licence in weather_data.md. Chronological p-values are descriptive.</text>
+</g></svg>

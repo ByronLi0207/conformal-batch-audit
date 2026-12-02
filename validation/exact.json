@@ -1,0 +1,153 @@
+{
+  "design": {
+    "n_calibration": 39,
+    "rank": 36,
+    "batch_size": 40,
+    "windows": [
+      4,
+      7
+    ],
+    "alpha": "1/20"
+  },
+  "checks": {
+    "beta_binomial_masses": 41,
+    "pooled_rank_allocations": 210,
+    "binary_words": 64,
+    "independent_p_value_checks": 256,
+    "local_hypergeometric_cells": 533,
+    "clustered_closed_form_words": 205,
+    "clustered_closed_form_scan": "41/767676"
+  },
+  "examples": {
+    "dispersed": {
+      "plan": {
+        "n_calibration": 39,
+        "rank": 36,
+        "batch_size": 40,
+        "windows": [
+          4,
+          7
+        ],
+        "alpha": "1/20",
+        "tie_seed": null
+      },
+      "threshold": 0.9,
+      "tie_seed_used": null,
+      "miss_count": 6,
+      "miss_positions": [
+        3,
+        10,
+        17,
+        24,
+        31,
+        38
+      ],
+      "coverage": 0.85,
+      "strongest_window": [
+        1,
+        4,
+        1
+      ],
+      "p_values": {
+        "count": {
+          "exact": "1141625/4504027",
+          "value": 0.2534676190884291
+        },
+        "scan": {
+          "exact": "1",
+          "value": 1.0
+        },
+        "product": {
+          "exact": "118130311/315281890",
+          "value": 0.374681561950799
+        },
+        "min": {
+          "exact": "101826611/315281890",
+          "value": 0.32297006022134667
+        },
+        "iid": {
+          "exact": "2062726687128395253697243580316478804957/10000000000000000000000000000000000000000",
+          "value": 0.20627266871283953
+        }
+      },
+      "product_alert": false,
+      "exact_product_size": "56808145803/1179919953190"
+    },
+    "clustered": {
+      "plan": {
+        "n_calibration": 39,
+        "rank": 36,
+        "batch_size": 40,
+        "windows": [
+          4,
+          7
+        ],
+        "alpha": "1/20",
+        "tie_seed": null
+      },
+      "threshold": 0.9,
+      "tie_seed_used": null,
+      "miss_count": 6,
+      "miss_positions": [
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "coverage": 0.85,
+      "strongest_window": [
+        13,
+        19,
+        6
+      ],
+      "p_values": {
+        "count": {
+          "exact": "1141625/4504027",
+          "value": 0.2534676190884291
+        },
+        "scan": {
+          "exact": "41/767676",
+          "value": 5.340794814479025e-05
+        },
+        "product": {
+          "exact": "591875634602496/13361712659631693665",
+          "value": 4.429638996733302e-05
+        },
+        "min": {
+          "exact": "495703094328/14862861690357835",
+          "value": 3.335179352772848e-05
+        },
+        "iid": {
+          "exact": "2062726687128395253697243580316478804957/10000000000000000000000000000000000000000",
+          "value": 0.20627266871283953
+        }
+      },
+      "product_alert": true,
+      "exact_product_size": "56808145803/1179919953190"
+    }
+  },
+  "nonrandomized_null_sizes": {
+    "count": {
+      "exact": "810788632/22084063295",
+      "value": 0.03671374335281717
+    },
+    "scan": {
+      "exact": "9495479125498332531/534468506385267746600",
+      "value": 0.017766208882387516
+    },
+    "product": {
+      "exact": "56808145803/1179919953190",
+      "value": 0.048145762472627925
+    },
+    "min": {
+      "exact": "1930273162509/41297198361650",
+      "value": 0.04674101970804678
+    },
+    "iid": {
+      "exact": "34315231/329612885",
+      "value": 0.10410767467418636
+    }
+  }
+}

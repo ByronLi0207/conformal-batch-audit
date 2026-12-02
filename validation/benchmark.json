@@ -1,0 +1,85 @@
+{
+  "calibration_size": 39,
+  "calibration_rank": 36,
+  "wall_budget_seconds": 30.0,
+  "warm_repetitions": 100,
+  "python_version": "3.9.6",
+  "platform": "Darwin arm64",
+  "designs": [
+    {
+      "batch_size": 40,
+      "windows": [
+        4,
+        7
+      ],
+      "status": "complete",
+      "elapsed_seconds": 0.009981,
+      "warm_median_milliseconds": 0.04875,
+      "peak_rss_mib": 17.828,
+      "detail": ""
+    },
+    {
+      "batch_size": 40,
+      "windows": [
+        4,
+        7,
+        14
+      ],
+      "status": "complete",
+      "elapsed_seconds": 0.985344,
+      "warm_median_milliseconds": 0.066229,
+      "peak_rss_mib": 22.328,
+      "detail": ""
+    },
+    {
+      "batch_size": 200,
+      "windows": [
+        4,
+        7
+      ],
+      "status": "complete",
+      "elapsed_seconds": 0.079825,
+      "warm_median_milliseconds": 0.239604,
+      "peak_rss_mib": 20.781,
+      "detail": ""
+    },
+    {
+      "batch_size": 200,
+      "windows": [
+        4,
+        7,
+        14
+      ],
+      "status": "complete",
+      "elapsed_seconds": 5.859053,
+      "warm_median_milliseconds": 0.345333,
+      "peak_rss_mib": 169.594,
+      "detail": ""
+    },
+    {
+      "batch_size": 1000,
+      "windows": [
+        4,
+        7
+      ],
+      "status": "complete",
+      "elapsed_seconds": 2.736075,
+      "warm_median_milliseconds": 1.214625,
+      "peak_rss_mib": 55.156,
+      "detail": ""
+    },
+    {
+      "batch_size": 1000,
+      "windows": [
+        4,
+        7,
+        14
+      ],
+      "status": "workspace_limit",
+      "elapsed_seconds": 11.445402,
+      "warm_median_milliseconds": null,
+      "peak_rss_mib": 623.203,
+      "detail": "window state table exceeds the 128 MiB exact-workspace budget; use shorter windows or a smaller batch"
+    }
+  ]
+}

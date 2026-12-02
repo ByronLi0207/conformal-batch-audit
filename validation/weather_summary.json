@@ -1,0 +1,162 @@
+{
+  "design": {
+    "station_id": 51442,
+    "fit_dates": [
+      "2015-01-01",
+      "2023-12-31"
+    ],
+    "calibration_dates": [
+      "2024-06-01",
+      "2024-07-09"
+    ],
+    "audit_dates": [
+      "2024-07-10",
+      "2024-08-18"
+    ],
+    "n_calibration": 34,
+    "calibration_days_without_tmax": 5,
+    "batch_size": 40,
+    "rank": 32,
+    "target_marginal_coverage": 0.9,
+    "attainable_marginal_coverage_under_exchangeability": 0.9142857142857143,
+    "windows": [
+      4,
+      7
+    ],
+    "display_cutoff": 0.05,
+    "ties_seed": 20240818
+  },
+  "provenance": {
+    "catalogue": "https://open.canada.ca/data/en/dataset/5f963c2d-d4ed-5a79-8a31-c9c582ca5098",
+    "license": "https://open.canada.ca/en/open-government-licence-canada",
+    "snapshot_sha256": "28e99006cf0eebc3bf300e3c3cb78f670d914f3d9a44ae06a9e5d4bf57436017"
+  },
+  "fit": {
+    "training_days_used": 3259,
+    "training_days_without_tmax": 28,
+    "harmonics": 2,
+    "coefficients_intercept_sin_cos": [
+      14.260900610063,
+      -2.379364467061,
+      -8.122853541036,
+      1.015346773155,
+      0.123211102737
+    ],
+    "lag_one_correlations": {
+      "fit": {
+        "adjacent_pairs": 3233,
+        "signed_residual": 0.68567996876,
+        "absolute_residual": 0.49010285251
+      },
+      "calibration": {
+        "adjacent_pairs": 31,
+        "signed_residual": 0.646050599595,
+        "absolute_residual": 0.33911743488
+      },
+      "audit": {
+        "adjacent_pairs": 35,
+        "signed_residual": 0.6123044633,
+        "absolute_residual": 0.162698542592
+      }
+    }
+  },
+  "audit": {
+    "observed_days": 38,
+    "unknown_dates": [
+      "2024-08-06",
+      "2024-08-14"
+    ],
+    "miss_count": 0,
+    "coverage": 1.0,
+    "miss_count_range": [
+      0,
+      2
+    ],
+    "coverage_range_all_dates": [
+      0.95,
+      1.0
+    ],
+    "half_width_c": 5.551105338227,
+    "threshold_ties_in_audit": 0,
+    "completion_count": 4,
+    "p_value_ranges": {
+      "count": [
+        0.7516690914337065,
+        1.0
+      ],
+      "scan": [
+        1.0,
+        1.0
+      ],
+      "product": [
+        0.7516690914337065,
+        1.0
+      ],
+      "min": [
+        0.7516690914337065,
+        1.0
+      ],
+      "iid": [
+        0.8681831380937389,
+        1.0
+      ]
+    },
+    "exact_p_value_ranges": {
+      "count": [
+        "432445/575313",
+        "1"
+      ],
+      "scan": [
+        "1",
+        "1"
+      ],
+      "product": [
+        "432445/575313",
+        "1"
+      ],
+      "min": [
+        "432445/575313",
+        "1"
+      ],
+      "iid": [
+        "50272805357410974731368413143819586411900173961694972557709089/57905761067641178540192733082440108773880638182163238525390625",
+        "1"
+      ]
+    },
+    "product_cutoff_status": "none",
+    "strongest_window": {
+      "start_position": 25,
+      "end_position": 28,
+      "start_date": "2024-08-03",
+      "end_date": "2024-08-06",
+      "misses": 1
+    },
+    "strongest_window_completion": {
+      "2024-08-06": 1,
+      "2024-08-14": 1
+    },
+    "possible_strongest_windows": [
+      {
+        "start_position": 1,
+        "end_position": 4,
+        "start_date": "2024-07-10",
+        "end_date": "2024-07-13",
+        "misses": 0
+      },
+      {
+        "start_position": 25,
+        "end_position": 28,
+        "start_date": "2024-08-03",
+        "end_date": "2024-08-06",
+        "misses": 1
+      },
+      {
+        "start_position": 33,
+        "end_position": 36,
+        "start_date": "2024-08-11",
+        "end_date": "2024-08-14",
+        "misses": 1
+      }
+    ]
+  }
+}

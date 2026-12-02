@@ -1,0 +1,193 @@
+from fractions import Fraction
+from itertools import combinations, product
+from math import comb
+
+import pytest
+
+from conformal_batch_audit import AuditPlan, ExactAudit, score_batch
+
+
+def rank_oracle(n, q, m):
+    """Allocate the pooled ranks to both groups and count threshold crossings."""
+    counts = [0] * (m + 1)
+    for calibration in combinations(range(n + m), n):
+        threshold = calibration[q - 1]
+        k = sum(i > threshold and i not in calibration for i in range(n + m))
+        counts[k] += 1
+    return [Fraction(count, comb(n + m, n)) for count in counts]
+
+
+def binary_oracle(n, q, m, widths):
+    """Enumerate all words and rank their local, scan, and joint statistics."""
+    words = tuple(product((0, 1), repeat=m))
+    mass = rank_oracle(n, q, m)
+    totals = {word: sum(word) for word in words}
+    groups = [[word for word in words if totals[word] == k] for k in range(m + 1)]
+    probability = {
+        word: mass[totals[word]] / len(groups[totals[word]]) for word in words
+    }
+    local = {}
+    best = {}
+    for group in groups:
+        for word in group:
+            local[word], width, start, observed = min(
+                (
+                    Fraction(
+                        sum(sum(other[:width]) >= sum(word[start:start + width]) for other in group),
+                        len(group),
+                    ),
+                    width,
+                    start,
+                    sum(word[start:start + width]),
+                )
+                for width in widths
+                for start in range(m - width + 1)
+            )
+            best[word] = (start + 1, start + width, observed)
+    count_p = {word: sum(mass[totals[word]:]) for word in words}
+    scan_p = {
+        word: Fraction(sum(local[other] <= local[word] for other in groups[totals[word]]),
+                       len(groups[totals[word]]))
+        for word in words
+    }
+    raw_product = {word: count_p[word] * scan_p[word] for word in words}
+    raw_min = {word: min(count_p[word], scan_p[word]) for word in words}
+    for word in words:
+        joint_product = sum(probability[other] for other in words if raw_product[other] <= raw_product[word])
+        joint_min = sum(probability[other] for other in words if raw_min[other] <= raw_min[word])
+        yield word, probability[word], best[word], count_p[word], scan_p[word], joint_product, joint_min
+
+
+@pytest.mark.parametrize("rank", [1, 3, 5])
+def test_exact_count_mass_agrees_with_rank_enumeration(rank):
+    audit = ExactAudit(AuditPlan(5, rank, 5, (2, 3)))
+    expected = rank_oracle(5, rank, 5)
+    assert tuple(audit.count_tails) == tuple(sum(expected[k:]) for k in range(6))
+
+
+@pytest.mark.parametrize("widths", [(1,), (2, 3), (2, 4, 6), (6,)])
+def test_every_binary_word_agrees_with_independent_oracle(widths):
+    audit = ExactAudit(AuditPlan(5, 4, 6, widths))
+    for word, _, window, count_p, scan_p, product_p, min_p in binary_oracle(5, 4, 6, widths):
+        actual = audit.evaluate(word)
+        assert actual.miss_count == sum(word)
+        assert actual.window == window
+        assert (actual.p_count, actual.p_scan, actual.p_product, actual.p_min) == (
+            count_p, scan_p, product_p, min_p
+        )
+
+
+def test_null_sizes_and_boundaries_reproduce_full_word_enumeration():
+    audit = ExactAudit(AuditPlan(5, 4, 6, (2, 4)))
+    rows = [(audit.evaluate(word), mass) for word, mass, *_ in binary_oracle(5, 4, 6, (2, 4))]
+    levels = [Fraction(0), Fraction(1, 20), Fraction(1, 5), Fraction(1)]
+    for method in ("count", "scan", "product", "min", "iid"):
+        attr = "p_" + method
+        for level in levels:
+            attained = sum(mass for result, mass in rows if getattr(result, attr) <= level)
+            assert audit.null_size(method, level) == attained
+            if method == "iid":
+                continue
+            randomized = Fraction(0)
+            for result, mass in rows:
+                k = result.miss_count if method == "scan" else None
+                boundary, probability = audit.boundary(method, level, k)
+                p = getattr(result, attr)
+                randomized += mass if p < boundary else (mass * probability if p == boundary else 0)
+            assert randomized == level
+
+
+def test_pilot_calculation_recovers_published_examples():
+    audit = ExactAudit(AuditPlan(39, 36, 40, (4, 7)))
+    for positions, expected in [(set([3, 10, 17, 24, 31, 38]), 0.37468156195),
+                                (set(range(14, 20)), 0.0000442963899673)]:
+        result = audit.evaluate(int(i in positions) for i in range(1, 41))
+        assert float(result.p_product) == pytest.approx(expected, rel=1e-9)
+    assert float(audit.null_size("product", Fraction(1, 20))) == pytest.approx(0.04814576247)
+    assert float(audit.null_size("iid", Fraction(1, 20))) == pytest.approx(0.10410767467)
+
+
+@pytest.mark.parametrize("args", [
+    (0, 1, 6, (3,)), (5, 0, 6, (3,)), (5, 6, 6, (3,)),
+    (5, 4, 0, (3,)), (5, 4, 6, ()), (5, 4, 6, (0,)),
+    (5, 4, 6, (7,)), (5, 4, 6, (2, 2)), (True, 1, 6, (3,)),
+    (5, 4, 6, (2.5,)),
+])
+def test_plan_rejects_malformed_design(args):
+    with pytest.raises((TypeError, ValueError)):
+        AuditPlan(*args)
+
+
+def test_binary_batch_and_null_controls_are_validated():
+    audit = ExactAudit(AuditPlan(4, 3, 3, (2,)))
+    for bad in [(0, 0), (0, 0, 2), (0, 0, 1.0), (0, 0, "1")]:
+        with pytest.raises((TypeError, ValueError)):
+            audit.evaluate(bad)
+    for bad in [Fraction(-1), Fraction(2), float("nan")]:
+        with pytest.raises((TypeError, ValueError)):
+            audit.null_size("product", bad)
+    with pytest.raises(ValueError):
+        audit.null_size("bogus", Fraction(1, 20))
+    with pytest.raises(ValueError):
+        audit.boundary("scan", Fraction(1, 20))
+    with pytest.raises(ValueError):
+        audit.boundary("iid", Fraction(1, 20))
+
+
+def test_scores_threshold_rank_and_exact_input_precision():
+    v = 2 ** 54
+    scored = score_batch([v, v + 1, v + 3], [v + 2, v], 2)
+    assert scored.threshold == v + 1
+    assert scored.misses == (1, 0)
+
+
+def test_random_tie_order_is_replayable_and_uniform_over_codes():
+    threshold_scores = [1, 1]
+    audit_scores = [1, 1]
+    observed = {}
+    for seed in range(24):
+        item = score_batch(threshold_scores, audit_scores, 1, tie_seed=seed)
+        assert item.threshold == 1 and item.tie_seed == seed
+        observed[item.misses] = observed.get(item.misses, 0) + 1
+    assert observed == {(1, 1): 12, (1, 0): 4, (0, 1): 4, (0, 0): 4}
+    sample = score_batch(threshold_scores, audit_scores, 1)
+    assert sample.tie_seed is not None
+    assert score_batch(threshold_scores, audit_scores, 1, tie_seed=sample.tie_seed) == sample
+
+
+@pytest.mark.parametrize("calibration,test,rank", [
+    ([], [1], 1), ([1], [], 1), ([1], [2], 0), ([1], [2], 2),
+    ([float("inf")], [1], 1), ([1], [float("nan")], 1), ([1], ["2"], 1),
+])
+def test_score_validation(calibration, test, rank):
+    with pytest.raises((TypeError, ValueError)):
+        score_batch(calibration, test, rank)
+
+
+def test_compressed_automaton_merges_only_equivalent_suffixes():
+    from conformal_batch_audit.core import _compress_transitions
+
+    groups, compressed = _compress_transitions(((0, 2), (1, 2), (-1, 2), (2, 3)))
+    # The first two states accept the same possible continuations. The other
+    # transitions remain distinct because the timing of rejection differs.
+    assert groups[0] == groups[1]
+    assert len(set(groups)) == len(compressed) == 3
+    assert compressed[groups[2]] == (-1, groups[2])
+
+
+def test_cap_normalization_preserves_bounded_word_counts():
+    from conformal_batch_audit.core import _cap_signature, _capped_counts
+
+    m = 8
+    widths = (2, 3, 5, 8)
+    for caps in product(range(3), range(4), range(6), range(9)):
+        signature = _cap_signature(widths, caps)
+        expected = [0] * (m + 1)
+        for bits in product((0, 1), repeat=m):
+            if all(
+                sum(bits[i:i + w]) <= cap
+                for w, cap in zip(widths, caps)
+                for i in range(m - w + 1)
+            ):
+                expected[sum(bits)] += 1
+        assert _capped_counts(m, signature) == tuple(expected)

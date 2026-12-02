@@ -1,0 +1,15 @@
+{
+  "station_id": 51442,
+  "fit_start": "2015-01-01",
+  "fit_end": "2023-12-31",
+  "calibration_start": "2024-06-01",
+  "calibration_end": "2024-07-09",
+  "audit_start": "2024-07-10",
+  "audit_end": "2024-08-18",
+  "calendar_anchor_year": 2000,
+  "harmonics": 2,
+  "nominal_coverage": "0.90",
+  "windows": [4, 7],
+  "display_cutoff": "0.05",
+  "tie_seed": 20240818
+}

@@ -1,0 +1,148 @@
+{
+  "design": {
+    "station_id": 51442,
+    "fit_dates": [
+      "2015-01-01",
+      "2020-12-31"
+    ],
+    "calibration_dates": [
+      "2021-05-17",
+      "2021-06-24"
+    ],
+    "audit_dates": [
+      "2021-06-25",
+      "2021-08-03"
+    ],
+    "n_calibration": 37,
+    "calibration_days_without_tmax": 2,
+    "batch_size": 40,
+    "rank": 35,
+    "target_marginal_coverage": 0.9,
+    "attainable_marginal_coverage_under_exchangeability": 0.9210526315789473,
+    "windows": [
+      4,
+      7
+    ],
+    "display_cutoff": 0.05,
+    "ties_seed": 20210803,
+    "batch_selection": {
+      "type": "retrospective_event_selected",
+      "anchor_date": "2021-06-25",
+      "source_url": "https://www2.gov.bc.ca/assets/gov/birth-adoption-death-marriage-and-divorce/deaths/coroners-service/death-review-panel/extreme_heat_death_review_panel_report.pdf#page=3",
+      "interpretation": "Descriptive only because the known event selected the batch and daily scores can be dependent."
+    }
+  },
+  "provenance": {
+    "catalogue": "https://open.canada.ca/data/en/dataset/5f963c2d-d4ed-5a79-8a31-c9c582ca5098",
+    "license": "https://open.canada.ca/en/open-government-licence-canada",
+    "snapshot_sha256": "28e99006cf0eebc3bf300e3c3cb78f670d914f3d9a44ae06a9e5d4bf57436017"
+  },
+  "fit": {
+    "training_days_used": 2182,
+    "training_days_without_tmax": 10,
+    "harmonics": 2,
+    "coefficients_intercept_sin_cos": [
+      14.311374354905,
+      -2.15095596174,
+      -8.018506565877,
+      0.838668830316,
+      0.05269684649
+    ],
+    "lag_one_correlations": {
+      "fit": {
+        "adjacent_pairs": 2172,
+        "signed_residual": 0.668537424106,
+        "absolute_residual": 0.448633793965
+      },
+      "calibration": {
+        "adjacent_pairs": 34,
+        "signed_residual": 0.533266979605,
+        "absolute_residual": 0.215154058072
+      },
+      "audit": {
+        "adjacent_pairs": 39,
+        "signed_residual": 0.698537657213,
+        "absolute_residual": 0.683846123354
+      }
+    }
+  },
+  "audit": {
+    "observed_days": 40,
+    "unknown_dates": [],
+    "miss_count": 4,
+    "coverage": 0.9,
+    "miss_count_range": [
+      4,
+      4
+    ],
+    "coverage_range_all_dates": [
+      0.9,
+      0.9
+    ],
+    "half_width_c": 5.059797833334,
+    "threshold_ties_in_audit": 0,
+    "completion_count": 1,
+    "p_value_ranges": {
+      "count": [
+        0.3755915317559153,
+        0.3755915317559153
+      ],
+      "scan": [
+        0.0004048582995951417,
+        0.0004048582995951417
+      ],
+      "product": [
+        0.000529437925816761,
+        0.000529437925816761
+      ],
+      "min": [
+        0.00034807690950463665,
+        0.00034807690950463665
+      ],
+      "iid": [
+        0.3894544253031003,
+        0.3894544253031003
+      ]
+    },
+    "exact_p_value_ranges": {
+      "count": [
+        "1508/4015",
+        "1508/4015"
+      ],
+      "scan": [
+        "1/2470",
+        "1/2470"
+      ],
+      "product": [
+        "2330608818259/4402043572272580",
+        "2330608818259/4402043572272580"
+      ],
+      "min": [
+        "6758402/19416404293",
+        "6758402/19416404293"
+      ],
+      "iid": [
+        "31845414551287562117916835965930745502538024511492632873273729/81769296950479542636592623217065407212777040031111620910383104",
+        "31845414551287562117916835965930745502538024511492632873273729/81769296950479542636592623217065407212777040031111620910383104"
+      ]
+    },
+    "product_cutoff_status": "all",
+    "strongest_window": {
+      "start_position": 2,
+      "end_position": 5,
+      "start_date": "2021-06-26",
+      "end_date": "2021-06-29",
+      "misses": 4
+    },
+    "strongest_window_completion": {},
+    "possible_strongest_windows": [
+      {
+        "start_position": 2,
+        "end_position": 5,
+        "start_date": "2021-06-26",
+        "end_date": "2021-06-29",
+        "misses": 4
+      }
+    ]
+  }
+}

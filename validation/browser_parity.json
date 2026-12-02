@@ -1,0 +1,19 @@
+{
+  "design": {
+    "n_calibration": 39,
+    "rank": 36,
+    "batch_size": 40,
+    "windows": [
+      4,
+      7
+    ]
+  },
+  "seed": 20261202,
+  "cases": 277,
+  "exact_p_values_compared": 1385,
+  "exact_decisions_compared": 277,
+  "selected_windows_compared": 277,
+  "local_analytical_checks": 3,
+  "formatted_inputs_compared": 277,
+  "passed": true
+}
