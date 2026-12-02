@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reject multi-digit browser input tokens, preserve exact mixed numeric score ordering, and make fitted audit plans read-only.
+- Check scan workspace before exporting a plan or allocating inference tables. Serialize large exact table keys and values across Python versions.
+- Add exact fixed-horizon false-alarm calculations under shared calibration and matched-size run and likelihood comparisons.
 - Reject duplicate plan keys, check both input counts in plan-based Python scoring, and serialize extreme positive p-values without rounding them to zero.
 - Expose the closed-endpoint audit through `audit --closed` and tighten its conservative product bound by maximizing over feasible tie completions.
 - Compare conditional and marginal scan matching at equal size and add exact and simulated results for separated and interrupted clusters.

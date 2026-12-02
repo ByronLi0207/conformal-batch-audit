@@ -79,33 +79,38 @@ def plot_example(results: dict[str, Any]) -> None:
 def plot_cover(results: dict[str, Any]) -> None:
     design = results["design"]
     sizes = results["nonrandomized_null_sizes"]
+    count = sizes["count"]["value"]
     joint = sizes["product"]["value"]
     naive = sizes["iid"]["value"]
     alpha = float(Fraction(design["alpha"]))
     fig, ax = new_figure(
         title=f"The naive binomial flags {naive:.2%} of null batches versus {joint:.2%} for the joint audit.",
-        subtitle=(f"Exact false-alarm rates at a {alpha:.0%} cutoff "
-                  f"({design['n_calibration']} calibration scores, {design['batch_size']} predictions)."),
+        subtitle=(f"Exact rates for {design['n_calibration']} calibration scores and "
+                  f"{design['batch_size']} predictions, with scan widths "
+                  f"{' and '.join(map(str, design['windows']))}."),
         dpi=220,
         title_chars=47,
         subtitle_chars=83,
     )
-    rates = [100 * joint, 100 * naive]
+    rates = [100 * count, 100 * joint, 100 * naive]
     cutoff = 100 * alpha
-    centers = [0.12, 0.82]
-    bars = ax.barh(centers, rates, height=0.40, color=[COLORS["neutral"], COLORS["main"]])
-    label_bars(ax, bars, fmt="{:.2f}%", pad=0.30)
-    ax.set_yticks(centers, ["Exact joint audit", "Naive binomial"])
+    centers = [0.10, 0.62, 1.14]
+    bars = ax.barh(centers, rates, height=0.32,
+                   color=[COLORS["neutral"], COLORS["neutral"], COLORS["main"]])
+    label_bars(ax, bars[:1], fmt="{:.2f}%", pad=0.12)
+    label_bars(ax, bars[1:], fmt="{:.2f}%", pad=0.30)
+    ax.set_yticks(centers, ["Exact count only", "Exact joint audit", "Naive binomial"])
     ax.tick_params(axis="y", labelsize=11.0, colors=COLORS["ink"], pad=10)
     ax.set_xlim(0, 12.7)
-    ax.set_ylim(1.20, -0.43)
+    ax.set_ylim(1.43, -0.41)
     ax.set_xticks([0, 2.5, 5, 7.5, 10], ["0", "2.5", "5", "7.5", "10%"])
     ax.axvline(cutoff, color=COLORS["ink"], linewidth=0.9, linestyle=(0, (4, 3)), zorder=4)
-    ax.text(cutoff + 0.13, -0.30, f"Nominal false-alarm level, {alpha:.0%}",
+    ax.text(cutoff + 0.13, -0.26, f"Nominal false-alarm level, {alpha:.0%}",
             color=COLORS["ink"], fontsize=9.5, family=SANS, va="center")
+    fig._layout["u"] = 1.11
     finish(
         fig,
-        note="Rates average over calibration and audit draws under exchangeability.",
+        note="All rates use the same shared-cutoff null and average over calibration and audit draws.",
         source=SOURCE.as_posix(),
         credit=CREDIT,
         path=FIGURE_DIR / "cover.png",

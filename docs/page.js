@@ -96,7 +96,10 @@
                 if (evaluation.flag) valueAttributes.class += " flagged-value";
             }
             svgElement(next, "text", valueAttributes, (narrow ? "Product p = " : "") + probability(row.p));
-            svgElement(next, "line", { x1: left, x2: right, y1: y, y2: y, class: "chart-rule" });
+            svgElement(next, "line", {
+                x1: left, x2: right, y1: y, y2: y,
+                class: isCurrent ? "chart-rule selected-rule" : "chart-rule",
+            });
             row.bits.forEach((value, j) => {
                 const point = x(j + 1);
                 if (value) {

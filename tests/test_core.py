@@ -4,7 +4,7 @@ from math import comb
 
 import pytest
 
-from conformal_batch_audit import AuditPlan, ExactAudit, score_batch
+from conformal_batch_audit import AuditPlan, ExactAudit, score_batch, score_closed_batch
 
 
 def rank_oracle(n, q, m):
@@ -181,6 +181,72 @@ def test_scores_threshold_rank_and_exact_input_precision():
     assert scored == score_batch([v, v + 1, v + 3], [v + 2, v], rank=2)
 
 
+def test_mixed_float_subclass_and_integer_scores_at_binary64_precision_limit():
+    class PromotingFloat(float):
+        """Compare as binary64 even when the other operand is a large integer."""
+
+        def __eq__(self, other):
+            return float(self) == float(other)
+
+        def __lt__(self, other):
+            return float(self) < float(other)
+
+        def __gt__(self, other):
+            return float(self) > float(other)
+
+    value = 2 ** 53
+    cutoff = PromotingFloat(value)
+    observed = [value + 1] * 3
+    plan = AuditPlan(4, 4, 3, (3,))
+    exact_audit = ExactAudit(plan)
+    ordinary = score_batch([0, 1, 2, cutoff], observed, plan, tie_seed=0)
+    closed = score_closed_batch(exact_audit, [0, 1, 2, cutoff], observed)
+    assert ordinary.misses == closed.misses == (1, 1, 1)
+    assert ordinary.threshold is closed.threshold is cutoff
+    assert closed.tied_audit_count == 0
+    assert closed.p_product_bound == exact_audit.evaluate(ordinary.misses).p_product == Fraction(1, 35)
+
+    # Put the greater integer first to expose the same comparison in sorting.
+    scored = score_batch([value + 1, cutoff], [value + 1], rank=1, tie_seed=0)
+    assert scored.threshold is cutoff
+    assert scored.misses == (1,)
+
+
+def test_exact_audit_plan_cannot_be_replaced_after_tables_are_built():
+    audit = ExactAudit(AuditPlan(4, 1, 3, (3,)))
+    replacement = AuditPlan(4, 4, 3, (3,))
+    assert audit.evaluate((1, 1, 1)).p_product == Fraction(4, 7)
+    with pytest.raises(AttributeError):
+        audit.plan = replacement
+    assert audit.evaluate((1, 1, 1)).p_product == Fraction(4, 7)
+    assert ExactAudit(replacement).evaluate((1, 1, 1)).p_product == Fraction(1, 35)
+
+
+@pytest.mark.parametrize("batch_size,windows", [(22, (21,)), (1_000, (4, 7, 14))])
+def test_workspace_guard_precedes_inference_table_construction(monkeypatch, batch_size, windows):
+    from conformal_batch_audit import core
+
+    def reject_table_build(*_):
+        pytest.fail("the guard should run before any inference table is built")
+
+    monkeypatch.setattr(core, "_beta_binomial_mass", reject_table_build)
+    with pytest.raises(ValueError, match="exact-workspace budget"):
+        ExactAudit(AuditPlan(39, 36, batch_size, windows))
+
+
+def test_long_window_spanning_whole_batch_does_not_need_suffix_states():
+    audit = ExactAudit(AuditPlan(4, 4, 22, (22,)))
+    scored = audit.evaluate([1] * 22)
+    assert scored.p_product == scored.p_count == Fraction(1, comb(26, 4))
+
+
+def test_workspace_preflight_accounts_for_automaton_compression():
+    from conformal_batch_audit.core import preflight_plan
+
+    # The uncompressed capacity exceeds the workspace budget in this design.
+    preflight_plan(AuditPlan(39, 36, 300, (14,)))
+
+
 def test_plan_bound_scoring_rejects_the_wrong_calibration_size():
     calibration = range(1, 80)
     observed = [80]
@@ -235,7 +301,7 @@ def test_compressed_automaton_merges_only_equivalent_suffixes():
 
 
 def test_cap_normalization_preserves_bounded_word_counts():
-    from conformal_batch_audit.core import _cap_signature, _capped_counts
+    from conformal_batch_audit.core import _cap_signature, _capped_counts, _maximum_capped_count
 
     m = 8
     widths = (2, 3, 5, 8)
@@ -250,3 +316,4 @@ def test_cap_normalization_preserves_bounded_word_counts():
             ):
                 expected[sum(bits)] += 1
         assert _capped_counts(m, signature) == tuple(expected)
+        assert _maximum_capped_count(m, signature) == max(k for k, count in enumerate(expected) if count)

@@ -17,7 +17,7 @@
         <a class="name" href="#title">Conformal Batch Audit</a>
         <a href="#method">Method</a>
         <a href="#validation">Validation</a>
-        <a href="#reproduce">Install and run</a>
+        <a href="#reproduce">Install</a>
         <a href="#references">References</a>
     </div>
 </nav>
@@ -25,16 +25,15 @@
     <h1 id="title">Exact audits for split-conformal batches</h1>
     <p class="byline">ByronLi0207 · version 0.1.0 · <time datetime="2026-12-02">2 December 2026</time></p>
 
-    <p>Both batches cover 34 of 40 predictions (85%). Dispersed misses give a product p-value of 0.375. The same six misses in a short run give 4.43 × 10<sup>−5</sup>, below the 5% alarm threshold.</p>
-    <p>The audit accounts for the shared cutoff and for overlapping windows. The cutoff is rank 36 of 39 calibration scores. The scan uses windows of 4 and 7 predictions.</p>
+    <p>Each example batch covers 34 of 40 predictions (85%). Dispersed misses give a product p-value of 0.375. Six misses in a run give 4.43 × 10<sup>−5</sup>, below the 5% alarm threshold.</p>
+    <p>The audit accounts for a shared cutoff and overlapping windows. The 5% level bounds the false-alarm chance for one prespecified batch, averaging over jointly exchangeable calibration and audit scores.</p>
 
     <figure class="wide" id="workbench" aria-describedby="batch-caption">
-        <p class="edit-instruction" id="edit-instruction">Click a mark in the bold row or use the checkbox.</p>
-        <div class="controls" role="group" aria-label="Edit the audit batch" aria-describedby="edit-instruction">
+        <div class="controls" role="group" aria-label="Edit the audit batch">
             <label for="batch-preset">Batch
                 <select id="batch-preset">
-                    <option value="clustered" selected>Clustered misses</option>
-                    <option value="dispersed">Dispersed misses</option>
+                    <option value="clustered" selected>Clustered</option>
+                    <option value="dispersed">Dispersed</option>
                     <option value="custom" disabled>Edited batch</option>
                 </select>
             </label>
@@ -51,7 +50,7 @@
             <g id="chart-plot"></g>
         </svg>
         <p class="readout" id="result" role="status" aria-live="polite"></p>
-        <figcaption id="batch-caption">Figure 1. Blue ticks mark misses, gray dots mark covered predictions and the bracket marks the strongest window. The cutoff has 90.0% marginal coverage under the null. Source <code>validation/exact.json</code>. ByronLi0207/conformal-batch-audit. <a href="#reproduce">Run this example locally</a>.</figcaption>
+        <figcaption id="batch-caption">Figure 1. Blue ticks mark misses, gray dots mark covered predictions and the bracket marks the strongest window. Clicking a mark on the selected row toggles that miss. The cutoff is rank 36 of 39 and has 90.0% marginal coverage. The scan uses widths 4 and 7. Source <code>validation/exact.json</code>. ByronLi0207/conformal-batch-audit. <a href="#reproduce">Run this example locally</a>.</figcaption>
         <noscript><p class="readout">Enable JavaScript to calculate the audit.</p></noscript>
     </figure>
 
@@ -67,7 +66,7 @@
     <details id="sequence-input">
         <summary>Paste a sequence</summary>
         <form id="paste-form" novalidate>
-            <label for="sequence">Enter 40 binary values (0 for covered, 1 for missed). Spaces and commas are optional.</label>
+            <label for="sequence">Enter 40 digits in one string or as individual digits separated by spaces or commas. Use 0 for covered and 1 for missed.</label>
             <textarea id="sequence" rows="2" spellcheck="false" aria-describedby="paste-error"></textarea>
             <p id="paste-error" role="alert" hidden></p>
             <button type="submit">Apply sequence</button>

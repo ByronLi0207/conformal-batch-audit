@@ -70,19 +70,21 @@
     }
 
     function parseBits(text, size) {
-        if (!/^[01,\s]*$/u.test(text)) {
-            throw new RangeError("Use a binary sequence of zeros and ones, with optional spaces or commas.");
+        const input = text.trim();
+        const tokens = /^[01]*$/u.test(input) ? Array.from(input) : input.split(/\s*,\s*|\s+/u);
+        if (tokens.some(bit => bit !== "0" && bit !== "1")) {
+            throw new RangeError("Use a binary sequence or separate individual 0 and 1 values with commas or spaces.");
         }
-        const bits = Array.from(text.replace(/[,\s]/gu, ""), Number);
-        if (bits.length !== size) throw new RangeError(`Enter exactly ${size} binary values.`);
-        return bits;
+        if (tokens.length !== size) throw new RangeError(`Enter exactly ${size} binary values.`);
+        return tokens.map(Number);
     }
 
     function lookup(table, key) {
-        if (!Object.prototype.hasOwnProperty.call(table, key)) {
-            throw new Error("The exact probability tables do not cover this state.");
-        }
-        return table[key];
+        if (Object.prototype.hasOwnProperty.call(table, key)) return table[key];
+        const [n, d] = unpack(key);
+        const hexKey = `0x${n.toString(16)}/0x${d.toString(16)}`;
+        if (Object.prototype.hasOwnProperty.call(table, hexKey)) return table[hexKey];
+        throw new Error("The exact probability tables do not cover this state.");
     }
 
     function evaluate(bits, data) {
@@ -105,7 +107,20 @@
 
     function displayNumber(value) {
         const [n, d] = unpack(value);
-        return Number(n) / Number(d);
+        const numerator = Number(n);
+        const denominator = Number(d);
+        if (n === 0n || (Number.isFinite(numerator) && Number.isFinite(denominator))) {
+            return numerator / denominator;
+        }
+        // Scale the leading bits separately so a finite ratio survives even
+        // when the two terms individually exceed the floating-point range.
+        const nShift = Math.max(0, n.toString(2).length - 53);
+        const dShift = Math.max(0, d.toString(2).length - 53);
+        const leadingRatio = Number(n >> BigInt(nShift)) / Number(d >> BigInt(dShift));
+        const exponent = nShift - dShift;
+        return exponent >= -1022
+            ? leadingRatio * 2 ** exponent
+            : leadingRatio * 2 ** (exponent + 1022) * 2 ** -1022;
     }
 
     function describeWindow(evaluation, batchSize) {

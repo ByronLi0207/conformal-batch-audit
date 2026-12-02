@@ -1,0 +1,27 @@
+{
+  "alpha": "1/20",
+  "count_preserving_plan": {
+    "n_calibration": 39,
+    "rank": 36,
+    "batch_size": 40,
+    "windows": [4, 7]
+  },
+  "nonlinear_shift_plan": {
+    "n_calibration": 19,
+    "rank": 18,
+    "batch_size": 14,
+    "windows": [3, 5]
+  },
+  "shift_root_degree": 3,
+  "likelihood_reference": "contiguous",
+  "count_preserving_patterns": [
+    {"id": "contiguous", "label": "One contiguous run", "runs": 1, "gap": 0},
+    {"id": "interrupted", "label": "Two balanced runs with one intervening coverage", "runs": 2, "gap": 1},
+    {"id": "separated", "label": "Two balanced runs with up to eight intervening coverages", "runs": 2, "gap": 8}
+  ],
+  "nonlinear_shift_layouts": [
+    {"id": "contiguous", "label": "One block of six", "widths": [6], "gap": 0},
+    {"id": "interrupted", "label": "Three blocks of two, gaps of one", "widths": [2, 2, 2], "gap": 1},
+    {"id": "separated", "label": "Two blocks of three, gap of five", "widths": [3, 3], "gap": 5}
+  ]
+}

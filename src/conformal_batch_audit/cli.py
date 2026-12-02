@@ -10,11 +10,11 @@ from pathlib import Path
 from typing import Optional, Sequence, Union, cast
 
 from . import AuditPlan, ExactAudit, score_batch, score_closed_batch
-from .core import Score
+from ._rational import encode_rational
+from .core import Score, preflight_plan
 
 
 InputScore = Union[Decimal, Score]
-_DECIMAL_OUTPUT_CUTOFF = 10 ** 4300
 
 
 def parse_alpha(value: str) -> Fraction:
@@ -114,18 +114,8 @@ def report_threshold(value: InputScore) -> Union[str, float, int]:
     return value
 
 
-def _exact_rational(value: Fraction) -> tuple[str, Optional[str]]:
-    if max(abs(value.numerator), value.denominator) < _DECIMAL_OUTPUT_CUTOFF:
-        try:
-            return str(value), None
-        except ValueError:
-            # An interpreter may use a lower integer-to-decimal conversion limit.
-            pass
-    return f"{value.numerator:#x}/{value.denominator:#x}", "hex"
-
-
 def _probability_payload(value: Fraction) -> dict:
-    exact, encoding = _exact_rational(value)
+    exact, encoding = encode_rational(value)
     approximate = float(value)
     payload = {"exact": exact, "value": approximate}
     if value > 0 and approximate == 0:
@@ -189,7 +179,7 @@ def score_report(
         product_p = stat.p_product
         extra = {}
         if tie_seed is None:
-            exact_size, size_encoding = _exact_rational(audit.null_size("product", alpha))
+            exact_size, size_encoding = encode_rational(audit.null_size("product", alpha))
         if tie_seed is not None or scored.tie_seed is not None:
             extra["tie_mode"] = "replay" if tie_seed is not None else "random"
 
@@ -255,7 +245,7 @@ def print_report(report: dict) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="conformal-batch-audit", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    design = sub.add_parser("plan", help="write a frozen audit design to standard output")
+    design = sub.add_parser("plan", help="check the workspace and write a frozen audit design")
     design.add_argument("--n-calibration", type=int, required=True)
     design.add_argument("--rank", type=int, required=True)
     design.add_argument("--batch-size", type=int, required=True)
@@ -279,7 +269,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 raise ValueError("windows must be comma-separated integers") from error
             plan = AuditPlan(args.n_calibration, args.rank, args.batch_size, windows)
             tie_seed = parse_tie_seed(args.tie_seed)
-            print(json.dumps(plan_payload(plan, parse_alpha(args.alpha), tie_seed), indent=2))
+            alpha = parse_alpha(args.alpha)
+            preflight_plan(plan)
+            print(json.dumps(plan_payload(plan, alpha, tie_seed), indent=2))
             return 0
 
         plan, alpha, tie_seed = read_plan(args.plan)

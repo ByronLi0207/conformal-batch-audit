@@ -36,6 +36,16 @@ def test_plan_emits_explicit_frozen_design(capsys: pytest.CaptureFixture[str]) -
     }
 
 
+def test_plan_rejects_infeasible_window_before_writing_json(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["plan", "--n-calibration", "39", "--rank", "36", "--batch-size", "22",
+              "--windows", "21"])
+    output = capsys.readouterr()
+    assert error.value.code == 2
+    assert output.out == ""
+    assert "workspace" in output.err
+
+
 def test_audit_scores_uses_plan_and_stable_exact_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:

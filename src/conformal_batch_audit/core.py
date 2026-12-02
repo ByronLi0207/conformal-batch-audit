@@ -17,6 +17,10 @@ _ONE = Fraction(1)
 _ZERO = Fraction(0)
 # Conservative bound for the two generations of packed state polynomials.
 _MAX_PACKED_BYTES = 128 * 1024 ** 2
+_WORKSPACE_ERROR = (
+    "window state table exceeds the 128 MiB exact-workspace budget; "
+    "use shorter windows or a smaller batch"
+)
 
 
 def _integer(value: int, label: str) -> int:
@@ -74,16 +78,45 @@ class ScoredBatch(NamedTuple):
     tie_seed: Optional[int]
 
 
-def _checked_scores(values: Iterable[Score], label: str) -> tuple[Score, ...]:
+class _CheckedScores(NamedTuple):
+    original: tuple[Score, ...]
+    keys: tuple[Score, ...]
+
+    def cutoff(self, rank: int) -> tuple[Score, Score]:
+        index = sorted(range(len(self.keys)), key=self.keys.__getitem__)[rank - 1]
+        return self.original[index], self.keys[index]
+
+
+def _score_key(value: Score, label: str) -> Score:
+    if not isinstance(value, Real) or isinstance(value, bool):
+        raise TypeError(f"{label} must contain real numbers")
+    if isinstance(value, Integral):
+        return int(value)
+    if isinstance(value, Rational):
+        return Fraction(int(value.numerator), int(value.denominator))
+    if isinstance(value, float):
+        # Float subclasses can promote the other operand before comparison.
+        # Native Python float comparisons preserve distinctions from integers.
+        value = float(value)
+    else:
+        as_ratio = getattr(value, "as_integer_ratio", None)
+        if as_ratio is not None:
+            # Extended-precision binary scalars may lose information in float().
+            try:
+                numerator, denominator = as_ratio()
+            except (OverflowError, ValueError) as error:
+                raise ValueError(f"{label} must contain finite scores") from error
+            return Fraction(int(numerator), int(denominator))
+    if not isfinite(value):
+        raise ValueError(f"{label} must contain finite scores")
+    return value
+
+
+def _checked_scores(values: Iterable[Score], label: str) -> _CheckedScores:
     scores = tuple(values)
     if not scores:
         raise ValueError(f"{label} must contain at least one score")
-    for value in scores:
-        if not isinstance(value, Real) or isinstance(value, bool):
-            raise TypeError(f"{label} must contain real numbers")
-        if not isinstance(value, Rational) and not isfinite(value):
-            raise ValueError(f"{label} must contain finite scores")
-    return scores
+    return _CheckedScores(scores, tuple(_score_key(value, label) for value in scores))
 
 
 def _check_plan_score_lengths(plan: AuditPlan, calibration_size: int, audit_size: int) -> None:
@@ -115,27 +148,27 @@ def score_batch(
     averages over independently drawn codes, as well as over the scores.
     """
     calibration = _checked_scores(calibration_scores, "calibration scores")
-    observed = _checked_scores(audit_scores, "audit scores")
+    observed = _checked_scores(audit_scores, "audit scores").keys
     if isinstance(rank, AuditPlan):
-        _check_plan_score_lengths(rank, len(calibration), len(observed))
+        _check_plan_score_lengths(rank, len(calibration.keys), len(observed))
         q = rank.rank
     else:
         q = _integer(rank, "rank")
-        if not 1 <= q <= len(calibration):
+        if not 1 <= q <= len(calibration.keys):
             raise ValueError("rank must be between 1 and calibration size")
     if tie_seed is not None:
         tie_seed = _integer(tie_seed, "tie seed")
         if tie_seed < 0:
             raise ValueError("tie seed must be nonnegative")
 
-    cutoff = sorted(calibration)[q - 1]
-    misses = [int(score > cutoff) for score in observed]
-    tied_audit = [i for i, score in enumerate(observed) if score == cutoff]
+    cutoff, cutoff_key = calibration.cutoff(q)
+    misses = [int(score > cutoff_key) for score in observed]
+    tied_audit = [i for i, score in enumerate(observed) if score == cutoff_key]
     if not tied_audit:
         return ScoredBatch(tuple(misses), cutoff, tie_seed)
 
-    below = sum(score < cutoff for score in calibration)
-    tied_calibration = sum(score == cutoff for score in calibration)
+    below = sum(score < cutoff_key for score in calibration.keys)
+    tied_calibration = sum(score == cutoff_key for score in calibration.keys)
     size = tied_calibration + len(tied_audit)
     permutations = factorial(size)
     code = randbelow(permutations) if tie_seed is None else tie_seed
@@ -196,6 +229,23 @@ def _local_tails(m: int, k: int, width: int) -> tuple[Fraction, ...]:
     return _upper_sums(mass)
 
 
+def _prefix_upper_bounds(m: int, steps: Sequence[tuple[int, int]]) -> Iterable[tuple[int, int]]:
+    """Yield the greatest feasible prefix counts via shortest paths from zero."""
+    distances = [0] + [m + 1] * m
+    pending = [(0, 0)]
+    while pending:
+        distance, position = heappop(pending)
+        if distance != distances[position]:
+            continue
+        yield position, distance
+        for step, weight in steps:
+            target = position + step
+            upper = distance + weight
+            if 0 <= target <= m and upper < distances[target]:
+                distances[target] = upper
+                heappush(pending, (upper, target))
+
+
 def _maxima_are_attainable(
     m: int, k: int, widths: tuple[int, ...], maxima: tuple[int, ...]
 ) -> bool:
@@ -218,22 +268,8 @@ def _maxima_are_attainable(
     # Each edge pos -> pos + step enforces P[pos + step] <= P[pos] + weight.
     # The step m applies only at zero and caps the total at k.
     steps = ((-1, 0), (1, 1), (m, k)) + tuple(zip(widths, maxima))
-    # Unit forward edges ensure all distances are at most m.
-    distances = [0] + [m + 1] * m
-    pending = [(0, 0)]
-    while pending:
-        distance, position = heappop(pending)
-        if distance != distances[position]:
-            continue
-        if distance < required.get(position, 0):
-            return False
-        for step, weight in steps:
-            target = position + step
-            upper = distance + weight
-            if 0 <= target <= m and upper < distances[target]:
-                distances[target] = upper
-                heappush(pending, (upper, target))
-    return True
+    return all(distance >= required.get(position, 0)
+               for position, distance in _prefix_upper_bounds(m, steps))
 
 
 def _implied_cap(width: int, shorter_or_longer: int, cap: int) -> int:
@@ -254,6 +290,18 @@ def _cap_signature(
         if not any(w != source and _implied_cap(w, source, limit) <= cap
                    for source, limit in active)
     )
+
+
+def _scan_signatures(
+    widths: tuple[int, ...], local_row: Mapping[int, tuple[Fraction, ...]],
+) -> Iterable[tuple[Fraction, tuple[tuple[int, int], ...]]]:
+    levels = sorted({p for tails in local_row.values() for p in tails if p > 0})
+    for level in levels:
+        caps = tuple(
+            next((j - 1 for j, p in enumerate(local_row[w]) if p <= level), w)
+            for w in widths
+        )
+        yield level, _cap_signature(widths, caps)
 
 
 def _compress_transitions(
@@ -282,6 +330,37 @@ def _compress_transitions(
         size = len(classes)
 
 
+def _raw_state_count(history: int) -> int:
+    state_limit = _MAX_PACKED_BYTES // 256
+    if history >= state_limit.bit_length():
+        raise ValueError(_WORKSPACE_ERROR)
+    return 1 << history
+
+
+def _packed_workspace_bytes(states: int, encoded_length: int) -> int:
+    return 2 * states * (encoded_length + 128)
+
+
+def _packed_layout(m: int, history: int, active: Sequence[tuple[int, int]]) -> tuple[int, int]:
+    # Every coefficient is at most 2**m. One extra bit leaves a no-carry radix.
+    coefficient_bytes = (m + 8) // 8
+    degree_bound = min(_implied_cap(m, w, cap) for w, cap in active)
+    return coefficient_bytes, (max(history, degree_bound) + 1) * coefficient_bytes
+
+
+def _capped_automaton(
+    popcount: Sequence[int], constraints: Sequence[tuple[int, int, int]],
+) -> tuple[list[int], tuple[tuple[int, int], ...]]:
+    mask = len(popcount) // 2 - 1
+    destination = [
+        (extension & mask)
+        if all(popcount[extension & w_mask] <= cap for _, w_mask, cap in constraints)
+        else -1
+        for extension in range(len(popcount))
+    ]
+    return _compress_transitions(tuple(zip(destination[0::2], destination[1::2])))
+
+
 def _capped_counts(m: int, signature: tuple[tuple[int, int], ...]) -> tuple[int, ...]:
     """Count length-m binary words by total under all sliding-window caps."""
     if signature == ((1, -1),):
@@ -294,20 +373,9 @@ def _capped_counts(m: int, signature: tuple[tuple[int, int], ...]) -> tuple[int,
         return tuple(comb(m, k) if k <= whole_cap else 0 for k in range(m + 1))
 
     history = active[-1][0] - 1
-    number_states = 1 << history
-    mask = number_states - 1
-    workspace_error = (
-        "window state table exceeds the 128 MiB exact-workspace budget; "
-        "use shorter windows or a smaller batch"
-    )
-    if number_states * 256 > _MAX_PACKED_BYTES:
-        raise ValueError(workspace_error)
-    # Every coefficient is at most 2**m. One extra bit leaves a no-carry
-    # radix, so additions and 1-bit degree shifts work on whole polynomials.
-    coefficient_bytes = (m + 8) // 8
+    number_states = _raw_state_count(history)
+    coefficient_bytes, encoded_length = _packed_layout(m, history, active)
     shift = 8 * coefficient_bytes
-    degree_bound = min(_implied_cap(m, w, cap) for w, cap in active)
-    encoded_length = (max(history, degree_bound) + 1) * coefficient_bytes
 
     popcount = [bin(word).count("1") for word in range(number_states * 2)]
     constraints = [(w, (1 << w) - 1, cap) for w, cap in active]
@@ -324,16 +392,9 @@ def _capped_counts(m: int, signature: tuple[tuple[int, int], ...]) -> tuple[int,
         ]
 
     # Once a full suffix exists, the same transitions apply at each position.
-    destination = [
-        (extension & mask)
-        if all(popcount[extension & w_mask] <= cap for _, w_mask, cap in constraints)
-        else -1
-        for extension in range(number_states * 2)
-    ]
-    transitions = tuple(zip(destination[0::2], destination[1::2]))
-    labels, transitions = _compress_transitions(transitions)
-    if 2 * len(transitions) * (encoded_length + 128) > _MAX_PACKED_BYTES:
-        raise ValueError(workspace_error)
+    labels, transitions = _capped_automaton(popcount, constraints)
+    if _packed_workspace_bytes(len(transitions), encoded_length) > _MAX_PACKED_BYTES:
+        raise ValueError(_WORKSPACE_ERROR)
     generation = [0] * len(transitions)
     for prefix in allowed:
         generation[labels[prefix]] += 1 << (popcount[prefix] * shift)
@@ -353,6 +414,54 @@ def _capped_counts(m: int, signature: tuple[tuple[int, int], ...]) -> tuple[int,
         if k <= whole_cap else 0
         for k in range(m + 1)
     )
+
+
+def _maximum_capped_count(m: int, signature: tuple[tuple[int, int], ...]) -> int:
+    if not signature:
+        return m
+    if len(signature) == 1:
+        width, cap = signature[0]
+        # Repeating a width-length block with the ones first attains this bound.
+        return -1 if cap < 0 else _implied_cap(m, width, cap)
+    steps = ((-1, 0), (1, 1)) + signature
+    return next(count for position, count in _prefix_upper_bounds(m, steps) if position == m)
+
+
+def preflight_plan(plan: AuditPlan) -> None:
+    """Check suffix workspace for a plan before allocating inference tables."""
+    if not isinstance(plan, AuditPlan):
+        raise TypeError("plan must be an AuditPlan")
+    m, widths = plan.batch_size, plan.windows
+    width = max((w for w in widths if w < m), default=1)
+    if width == 1:
+        return
+    # With k equal to the longest proper width, its all-miss window gives
+    # the unique smallest local tail. Its (width - 1) cap must be processed.
+    raw_states = _raw_state_count(width - 1)
+    if _packed_workspace_bytes(raw_states, (m + 1) * ((m + 8) // 8)) <= _MAX_PACKED_BYTES:
+        return
+
+    capacities: dict[tuple[tuple[int, int], ...], int] = {}
+    for k in range(m + 1):
+        local_row = {w: _local_tails(m, k, w) for w in widths}
+        for _, signature in _scan_signatures(widths, local_row):
+            if signature not in capacities:
+                active = [(w, cap) for w, cap in signature if 0 < cap and w < m]
+                if active:
+                    history = active[-1][0] - 1
+                    states = _raw_state_count(history)
+                    _, encoded_length = _packed_layout(m, history, active)
+                    if _packed_workspace_bytes(states, encoded_length) > _MAX_PACKED_BYTES:
+                        popcount = [bin(word).count("1") for word in range(states * 2)]
+                        constraints = [(w, (1 << w) - 1, cap) for w, cap in active]
+                        _, transitions = _capped_automaton(popcount, constraints)
+                        if _packed_workspace_bytes(len(transitions), encoded_length) > _MAX_PACKED_BYTES:
+                            raise ValueError(_WORKSPACE_ERROR)
+                capacities[signature] = _maximum_capped_count(m, signature)
+            # Caps are upper bounds. Deleting ones preserves feasibility, so
+            # the null-table loop stops at exactly this first impossible total.
+            if k > capacities[signature]:
+                break
 
 
 def _cdf(masses: Mapping[Fraction, Fraction]) -> dict[Fraction, Fraction]:
@@ -389,9 +498,8 @@ class ExactAudit:
     """
 
     def __init__(self, plan: AuditPlan):
-        if not isinstance(plan, AuditPlan):
-            raise TypeError("plan must be an AuditPlan")
-        self.plan = plan
+        preflight_plan(plan)
+        self._plan = plan
         n, q, m, widths = plan.n_calibration, plan.rank, plan.batch_size, plan.windows
         self.count_mass = _beta_binomial_mass(n, q, m)
         self.count_tails = _upper_sums(self.count_mass)
@@ -407,15 +515,9 @@ class ExactAudit:
         for k, local_row in enumerate(self.local_tails):
             available = comb(m, k)
             previous = available
-            levels = sorted({p for tails in local_row.values() for p in tails if p > 0})
             row = {}
             count_p = self.count_tails[k]
-            for level in levels:
-                caps = tuple(
-                    next((j - 1 for j, p in enumerate(local_row[w]) if p <= level), w)
-                    for w in widths
-                )
-                signature = _cap_signature(widths, caps)
+            for level, signature in _scan_signatures(widths, local_row):
                 if signature not in caps_cache:
                     caps_cache[signature] = _capped_counts(m, signature)
                 survivors = caps_cache[signature][k]
@@ -435,6 +537,11 @@ class ExactAudit:
         self.joint_tails = {"product": _cdf(products), "min": _cdf(minima)}
         if any(next(reversed(row.values())) != _ONE for row in self.joint_tails.values()):
             raise ArithmeticError("joint null mass did not sum to one")
+
+    @property
+    def plan(self) -> AuditPlan:
+        """The immutable design used to build this instance's tables."""
+        return self._plan
 
     def _pvalues(self, k: int, raw: Fraction) -> dict[str, Fraction]:
         count = self.count_tails[k]
@@ -553,18 +660,28 @@ class ExactAudit:
         raise ArithmeticError("null support did not reach one")
 
     def export_tables(self) -> dict:
-        """Return JSON-ready tables, preserving rational values as canonical strings."""
+        """Return JSON-ready tables with exact rational strings for keys and values.
+
+        Ordinary rationals use decimal integers. Large numerators or denominators
+        use `0x`-prefixed hexadecimal integers. Parse each component with
+        `int(component, 0)` and use denominator one for a string without a slash.
+        """
+        from ._rational import encode_rational
+
+        def rational(value: Fraction) -> str:
+            return encode_rational(value)[0]
+
         def strings(row: Mapping[Fraction, Fraction]) -> dict[str, str]:
-            return {str(key): str(value) for key, value in row.items()}
+            return {rational(key): rational(value) for key, value in row.items()}
 
         design = asdict(self.plan)
         design["windows"] = list(self.plan.windows)
         return {
             "plan": design,
-            "count_tails": [str(p) for p in self.count_tails],
-            "iid_tails": [str(p) for p in self.iid_tails],
+            "count_tails": [rational(p) for p in self.count_tails],
+            "iid_tails": [rational(p) for p in self.iid_tails],
             "local_tails": [
-                {str(w): [str(p) for p in tails] for w, tails in row.items()}
+                {str(w): [rational(p) for p in tails] for w, tails in row.items()}
                 for row in self.local_tails
             ],
             "scan_tails": [strings(row) for row in self.scan_tails],

@@ -50,13 +50,13 @@ def score_closed_batch(
     maximum. Both bounds give conservative inference under joint exchangeability.
     """
     calibration = _checked_scores(calibration_scores, "calibration scores")
-    observed = _checked_scores(audit_scores, "audit scores")
+    observed = _checked_scores(audit_scores, "audit scores").keys
     plan = audit.plan
-    _check_plan_score_lengths(plan, len(calibration), len(observed))
+    _check_plan_score_lengths(plan, len(calibration.keys), len(observed))
 
-    cutoff = sorted(calibration)[plan.rank - 1]
-    misses = tuple(int(score > cutoff) for score in observed)
-    tied_positions = [i for i, score in enumerate(observed) if score == cutoff]
+    cutoff, cutoff_key = calibration.cutoff(plan.rank)
+    misses = tuple(int(score > cutoff_key) for score in observed)
+    tied_positions = [i for i, score in enumerate(observed) if score == cutoff_key]
     ties = len(tied_positions)
     count_p = audit.count_tails[sum(misses)]
     if ties == 0:

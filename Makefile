@@ -13,6 +13,8 @@ all: sync
 	$(RUN) python -B validation/r1_study.py
 	$(RUN) python -B validation/r2_closed.py
 	$(RUN) python -B validation/r2_study.py
+	$(RUN) python -B -m validation.r3_power
+	$(RUN) python -B validation/r3_reuse.py
 	$(RUN) python -B validation/weather.py
 	$(RUN) python -B validation/browser.py
 	$(RUN) python -B validation/benchmark.py --output-dir _build
@@ -26,6 +28,8 @@ test: sync
 	$(RUN) python -B validation/r1_examples.py --check
 	$(RUN) python -B validation/r2_closed.py --check
 	$(RUN) python -B validation/r2_study.py --check
+	$(RUN) python -B -m validation.r3_power --check
+	$(RUN) python -B validation/r3_reuse.py --check
 
 benchmark: sync
 	$(RUN) python -B validation/benchmark.py --output-dir _build

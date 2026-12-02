@@ -106,10 +106,23 @@ $$
 
 The inner probability still comes from uniform placement. Replacing the binomial weights by $b(k)$ recovers the exact marginal size, which is checked in the study. If calibration is held fixed and ordered placement is the sole question, the conditional scan has a finite-sample conditional guarantee whenever the audit positions are exchangeable given the cutoff and the total. Repeated looks, model updates, dependent batches, windows chosen after reviewing outcomes, and selecting between product and minimum after seeing their values require a different analysis.
 
+### A fixed horizon with one reused cutoff
+
+Suppose the scores are i.i.d. continuous and $B$ disjoint audit batches of size $m$ reuse the same calibration cutoff. Freeze $B$, the design, and the product p-value cutoff $t$ before observing the data. Write $U$ for the miss probability conditional on the calibration cutoff. Then $U\sim\operatorname{Beta}(a,b)$ with $a=n+1-q$ and $b=q$. The alarm decisions are independent conditional on $U$. If $c_k(t)$ counts non-alarming words with $k$ misses, the conditional no-alarm probability is $Q_t(u)=\sum_k c_k(t)u^k(1-u)^{m-k}$.
+
+Write $h_j$ for the coefficient of $z^j$ in $(\sum_k c_k(t)z^k)^B$. The exact chance of at least one alarm is
+
+$$
+1-\mathbb E[Q_t(U)^B]
+=1-\sum_{j=0}^{Bm}h_j\frac{(a)_j(b)_{Bm-j}}{(a+b)_{Bm}},
+$$
+
+where $(x)_j$ is the rising factorial. The finite support of the product p-value allows selection of the largest attainable cutoff $t$ whose overall risk is at most the prespecified target. In the reference design with ten batches, using the ordinary 5% cutoff in each gives 30.51% chance of any alarm. The planned cutoff approximately $0.0062321$ gives 4.95% overall. These probabilities average over calibration samples and require the stated i.i.d. model and fixed horizon. [Exact cutoff and cohort risks](../validation/r3_reuse.json)
+
 For a prospective evaluation, freeze the score model, calibration and audit selection, batch ordering, windows, alarm rule, and missing-outcome policy before the first audit outcome arrives. Record all prespecified eligible batches and report their delays and missingness with the decisions. For time-ordered weather, report the observed alarm and coverage summaries as deployment evidence and assess the temporal dependence before attaching a null-size interpretation. The included weather data are retrospective replays.
 
 ## Conventions in context
 
 The finite-batch coverage distribution supplies the count law. Conditional multi-window scan methods supply the cap-counting construction. Conformal value-at-risk backtesting also asks whether misses cluster, using time-series diagnostics such as Geo-Joint with a different calibration. This project gives one finite-calibration, single-batch joint null and compares two ways of ordering its evidence. [Universal distribution of empirical coverage](https://arxiv.org/abs/2303.02770) · [Conditional multiple-window scans](https://doi.org/10.1239/jap/1389370101) · [Conformal value-at-risk backtesting](https://proceedings.mlr.press/v266/retzlaff25a.html)
 
-[Study design and results](../validation/README.md) · [Cross-design power](../validation/r1_study.md) · [Exact cluster comparisons](../validation/r2_study.md) · [Chronological weather replay](../validation/weather.md)
+[Study design and results](../validation/README.md) · [Cross-design power](../validation/r1_study.md) · [Exact cluster comparisons](../validation/r2_study.md) · [Marginal run and likelihood comparisons](../validation/r3_power.md) · [Chronological weather replay](../validation/weather.md)

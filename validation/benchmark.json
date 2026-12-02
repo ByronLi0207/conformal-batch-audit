@@ -13,9 +13,9 @@
         7
       ],
       "status": "complete",
-      "elapsed_seconds": 0.009981,
-      "warm_median_milliseconds": 0.04875,
-      "peak_rss_mib": 17.828,
+      "elapsed_seconds": 0.010636,
+      "warm_median_milliseconds": 0.049833,
+      "peak_rss_mib": 18.578,
       "detail": ""
     },
     {
@@ -26,9 +26,9 @@
         14
       ],
       "status": "complete",
-      "elapsed_seconds": 0.985344,
-      "warm_median_milliseconds": 0.066229,
-      "peak_rss_mib": 22.328,
+      "elapsed_seconds": 0.988348,
+      "warm_median_milliseconds": 0.065395,
+      "peak_rss_mib": 22.547,
       "detail": ""
     },
     {
@@ -38,9 +38,9 @@
         7
       ],
       "status": "complete",
-      "elapsed_seconds": 0.079825,
-      "warm_median_milliseconds": 0.239604,
-      "peak_rss_mib": 20.781,
+      "elapsed_seconds": 0.08085,
+      "warm_median_milliseconds": 0.242729,
+      "peak_rss_mib": 21.641,
       "detail": ""
     },
     {
@@ -51,9 +51,9 @@
         14
       ],
       "status": "complete",
-      "elapsed_seconds": 5.859053,
-      "warm_median_milliseconds": 0.345333,
-      "peak_rss_mib": 169.594,
+      "elapsed_seconds": 6.082731,
+      "warm_median_milliseconds": 0.354812,
+      "peak_rss_mib": 169.922,
       "detail": ""
     },
     {
@@ -63,9 +63,9 @@
         7
       ],
       "status": "complete",
-      "elapsed_seconds": 2.736075,
-      "warm_median_milliseconds": 1.214625,
-      "peak_rss_mib": 55.156,
+      "elapsed_seconds": 2.713737,
+      "warm_median_milliseconds": 1.191416,
+      "peak_rss_mib": 50.062,
       "detail": ""
     },
     {
@@ -76,9 +76,9 @@
         14
       ],
       "status": "workspace_limit",
-      "elapsed_seconds": 11.445402,
+      "elapsed_seconds": 0.183584,
       "warm_median_milliseconds": null,
-      "peak_rss_mib": 623.203,
+      "peak_rss_mib": 20.75,
       "detail": "window state table exceeds the 128 MiB exact-workspace budget; use shorter windows or a smaller batch"
     }
   ]

@@ -10,12 +10,12 @@ Runtime: Python 3.9.6, Darwin arm64.
 
 | Batch size | Window widths | Status | Build or time to stop (s) | Warm median audit (ms) | Peak RSS (MiB) |
 | ---: | --- | --- | ---: | ---: | ---: |
-| 40 | 4, 7 | Complete | 0.010 | 0.049 | 17.8 |
-| 40 | 4, 7, 14 | Complete | 0.985 | 0.066 | 22.3 |
-| 200 | 4, 7 | Complete | 0.080 | 0.240 | 20.8 |
-| 200 | 4, 7, 14 | Complete | 5.859 | 0.345 | 169.6 |
-| 1000 | 4, 7 | Complete | 2.736 | 1.215 | 55.2 |
-| 1000 | 4, 7, 14 | Workspace guard | 11.445 | — | 623.2 |
+| 40 | 4, 7 | Complete | 0.011 | 0.050 | 18.6 |
+| 40 | 4, 7, 14 | Complete | 0.988 | 0.065 | 22.5 |
+| 200 | 4, 7 | Complete | 0.081 | 0.243 | 21.6 |
+| 200 | 4, 7, 14 | Complete | 6.083 | 0.355 | 169.9 |
+| 1000 | 4, 7 | Complete | 2.714 | 1.191 | 50.1 |
+| 1000 | 4, 7, 14 | Workspace guard | 0.184 | — | 20.8 |
 
 Incomplete rows record the time to stop. A workspace guard rejects a design
 whose full packed suffix table would exceed the modeled memory budget.

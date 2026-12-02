@@ -27,11 +27,15 @@ This is a prespecified comparison at one calibration and window design. The larg
 
 The [cross-design study](r1_study.md) reports ordinary nonrandomized power alongside the equal-size comparisons and adds an exact conditional longest-run baseline. The [cluster study](r2_study.md) calculates ordinary power exactly for the original pure contiguous run. It also compares conditional and marginal scan matching at the same marginal size, examines separated clusters under the same miss-count law, and simulates score shifts with a common shift budget across layouts.
 
+The [run and likelihood study](r3_power.md) also matches the run rules by marginal size. It uses a second design with nonlinear score shifts and exact word enumeration to compare the product test with a likelihood rule tailored to one prespecified alternative.
+
 ## Conditional risk and stationary dependence
 
 [Conditional risk](conditional.csv) enumerates the rejection fraction at every possible miss total. It then averages those fractions using binomial weights for an already fixed threshold with i.i.d. misses. The same code recovers the nonrandomized marginal size exactly when averaging with the beta-binomial count law. For example, the product rejection rate in this design ranges from **3.14%** at a 10% miss probability to **21.44%** at 20%. This is an exact calculation for the stated conditional model.
 
 [Dependence stress](dependence.csv) simulates a stationary Gaussian AR(1) trajectory across calibration and audit, using absolute values as scores. Marginal score distributions stay fixed when the serial parameter changes. At $\phi=0$ the product alarm rate is **4.83%** (Monte Carlo SE **0.15** percentage points). At $\phi=0.6$ it is **21.25%** (SE **0.29** points). These are simulated alarm rates under different score laws. Joint exchangeability fails for the serially dependent alternatives. The result demonstrates how dependence alone can produce an alarm without a change in the marginal score law.
+
+The [fixed-horizon study](r3_reuse.md) integrates the probability of any alarm when a common calibration cutoff is reused across independent audit batches. It gives exact overall risks and product thresholds for the i.i.d. continuous model, averaging over calibration samples.
 
 ## Recorded observations
 
