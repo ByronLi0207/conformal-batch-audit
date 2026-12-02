@@ -1,5 +1,5 @@
 from fractions import Fraction
-from itertools import combinations, permutations
+from itertools import combinations, permutations, product
 
 import pytest
 
@@ -69,18 +69,35 @@ def test_closed_endpoint_bound_keeps_the_cluster_alarm_with_one_tie():
     assert result.p_product_bound == max(pvalues) < Fraction(1, 20) < old_bound
 
 
-def test_many_ties_use_the_count_envelope():
-    audit = ExactAudit(AuditPlan(3, 2, 15, (2, 3)))
-    result = score_closed_batch(audit, [0, 1, 1], [2, 2] + [1] * 13)
-    count_p = audit.count_tails[2]
-    expected = max(p for value, p in audit.joint_tails["product"].items()
-                   if value <= count_p)
-    assert result.calibration_method == "count-envelope"
-    assert result.p_product_bound == expected < 1
-    bounds = _closed_fusion_bounds(audit, (1, 1) + (0,) * 13, tuple(range(2, 15)),
-                                   methods=("product", "min"))
-    assert bounds["product"] == expected
-    assert bounds["min"] == max(p for value, p in audit.joint_tails["min"].items() if value <= count_p)
+def test_closed_bounds_remove_the_twelve_tie_cutoff():
+    audit = ExactAudit(AuditPlan(39, 36, 40, (4, 7)))
+    calibration = [0] * 39
+    expected = Fraction(110863790086013, 10241705193689200)
+    for ties in (12, 13):
+        batch = [1] * 4 + [-1] * 36
+        for position in range(12, 12 + 2 * ties, 2):
+            batch[position] = 0
+        result = score_closed_batch(audit, calibration, batch)
+        assert result.tied_audit_count == ties
+        assert result.p_product_bound == expected < Fraction(1, 20)
+        assert result.calibration_method == "max-completion"
+
+
+@pytest.mark.parametrize("windows", [(1,), (2, 4), (2, 3, 6), (6,)])
+def test_closed_fusion_bounds_match_all_small_completions(windows):
+    audit = ExactAudit(AuditPlan(5, 3, 6, windows))
+    for pattern in product((0, 1, 2), repeat=6):
+        strict = tuple(int(bit == 1) for bit in pattern)
+        tied = tuple(i for i, bit in enumerate(pattern) if bit == 2)
+        word = list(strict)
+        expected = dict.fromkeys(("product", "min"), Fraction(0))
+        for assignments in product((0, 1), repeat=len(tied)):
+            for i, value in zip(tied, assignments):
+                word[i] = value
+            result = audit.evaluate(word)
+            expected["product"] = max(expected["product"], result.p_product)
+            expected["min"] = max(expected["min"], result.p_min)
+        assert _closed_fusion_bounds(audit, strict, tied, methods=("product", "min")) == expected
 
 
 def test_reviewed_rank_tie_counterexample_and_conservative_size():

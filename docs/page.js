@@ -37,6 +37,8 @@
     const pasteSummary = pasteDetails.querySelector("summary");
     const sequence = byId("sequence");
     const pasteError = byId("paste-error");
+    const pasteConflict = byId("paste-conflict");
+    const pasteSubmit = byId("paste-submit");
     const chart = byId("audit-chart");
     const plot = byId("chart-plot");
     position.max = batch_size;
@@ -45,6 +47,7 @@
     let evaluation = audit.evaluate(bits, data);
     let chartWidth = 0;
     let draftPending = false;
+    let draftBase = "";
 
     function svgElement(parent, tag, attributes, label) {
         const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -107,10 +110,10 @@
                 const point = x(j + 1);
                 if (value) {
                     svgElement(next, "line", {
-                        x1: point, x2: point, y1: y - 9, y2: y + 9, class: "miss-mark",
+                        x1: point, x2: point, y1: y - 10, y2: y + 10, class: "miss-mark",
                     });
                 } else {
-                    svgElement(next, "circle", { cx: point, cy: y, r: 2.1, class: "covered-mark" });
+                    svgElement(next, "circle", { cx: point, cy: y, r: 2.25, class: "covered-mark" });
                 }
             });
         }
@@ -158,6 +161,17 @@
         drawChart();
     }
 
+    function syncPastePanel() {
+        const current = bits.join("");
+        if (!draftPending) {
+            draftBase = current;
+            sequence.value = current;
+        }
+        const stale = draftPending && draftBase !== current;
+        pasteConflict.hidden = !stale;
+        pasteSubmit.textContent = stale ? "Replace chart with draft" : "Apply sequence";
+    }
+
     function render() {
         evaluation = audit.evaluate(bits, data);
         preset.value = Object.keys(presets).find(key => bits.every((bit, i) => bit === presets[key][i])) || "custom";
@@ -172,6 +186,7 @@
         const decision = evaluation.flag ? "flags" : "does not flag";
         result.textContent = "The product test " + decision + " at " + percent(alpha) + " with " + coverage +
             " coverage" + audit.describeWindow(evaluation);
+        syncPastePanel();
         updatePosition();
     }
 
@@ -199,11 +214,7 @@
     sequence.addEventListener("input", () => {
         draftPending = true;
         clearPasteError();
-    });
-    pasteSummary.addEventListener("click", () => {
-        if (pasteDetails.open || draftPending) return;
-        sequence.value = bits.join("");
-        clearPasteError();
+        syncPastePanel();
     });
     byId("paste-form").addEventListener("submit", event => {
         event.preventDefault();

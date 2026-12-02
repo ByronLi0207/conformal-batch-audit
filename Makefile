@@ -20,6 +20,9 @@ all: sync
 	$(RUN) python -B -m validation.r5_closed
 	$(RUN) python -B -m validation.r5_power_confirmation
 	$(RUN) python -B -m validation.r5_rank_scan
+	$(RUN) python -B -m validation.r6_closed
+	$(RUN) python -B -m validation.r6_tippett
+	$(RUN) python -B -m validation.r6_pooled_ranks
 	$(RUN) python -B validation/weather.py
 	$(RUN) python -B validation/browser.py
 	$(RUN) python -B validation/benchmark.py --output-dir _build
@@ -40,6 +43,9 @@ test: sync
 	$(RUN) python -B -m validation.r5_closed --check
 	$(RUN) python -B -m validation.r5_power_confirmation --check
 	$(RUN) python -B -m validation.r5_rank_scan --check
+	$(RUN) python -B -m validation.r6_closed --check
+	$(RUN) python -B -m validation.r6_tippett --check
+	$(RUN) python -B -m validation.r6_pooled_ranks --check
 
 browser-ui:
 	$(RUN) --with playwright==1.55.0 python -B validation/browser_ui.py

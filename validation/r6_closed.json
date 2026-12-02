@@ -1,0 +1,118 @@
+{
+  "reviewed_tie_counts": {
+    "design": {
+      "n_calibration": 39,
+      "rank": 36,
+      "batch_size": 40,
+      "windows": [
+        4,
+        7
+      ]
+    },
+    "strict_miss_positions_one_based": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "cases": [
+      {
+        "tie_positions_one_based": [
+          13,
+          15,
+          17,
+          19,
+          21,
+          23,
+          25,
+          27,
+          29,
+          31,
+          33,
+          35
+        ],
+        "explicit_completions_checked": 4096,
+        "old_product_bound": {
+          "exact": "110863790086013/10241705193689200",
+          "value": 0.010824739434437711
+        },
+        "new_product_bound": {
+          "exact": "110863790086013/10241705193689200",
+          "value": 0.010824739434437711
+        },
+        "new_minimum_bound": {
+          "exact": "2193736933299/41297198361650",
+          "value": 0.053120720541085895
+        }
+      },
+      {
+        "tie_positions_one_based": [
+          13,
+          15,
+          17,
+          19,
+          21,
+          23,
+          25,
+          27,
+          29,
+          31,
+          33,
+          35,
+          37
+        ],
+        "explicit_completions_checked": 8192,
+        "old_product_bound": {
+          "exact": "295160/444059",
+          "value": 0.6646864493231756
+        },
+        "new_product_bound": {
+          "exact": "110863790086013/10241705193689200",
+          "value": 0.010824739434437711
+        },
+        "new_minimum_bound": {
+          "exact": "2193736933299/41297198361650",
+          "value": 0.053120720541085895
+        }
+      }
+    ]
+  },
+  "weather_endpoints": [
+    {
+      "observed": -8.0,
+      "forecast": 0.2,
+      "cutoff": 8.2,
+      "floating_point_lower_coordinate": -7.999999999999999,
+      "score": 8.2,
+      "old_miss_count": 5,
+      "new_miss_count": 0,
+      "new_tie_count": 5,
+      "old_product_p_value": {
+        "exact": "1/126",
+        "value": 0.007936507936507936
+      },
+      "new_product_bound": {
+        "exact": "1",
+        "value": 1.0
+      }
+    },
+    {
+      "observed": -5.0,
+      "forecast": 3.2,
+      "cutoff": 8.2,
+      "floating_point_lower_coordinate": -4.999999999999999,
+      "score": 8.2,
+      "old_miss_count": 5,
+      "new_miss_count": 0,
+      "new_tie_count": 5,
+      "old_product_p_value": {
+        "exact": "1/126",
+        "value": 0.007936507936507936
+      },
+      "new_product_bound": {
+        "exact": "1",
+        "value": 1.0
+      }
+    }
+  ]
+}

@@ -2,7 +2,9 @@
 
 import argparse
 import csv
+from decimal import Decimal
 from fractions import Fraction
+from itertools import product
 import json
 from math import log, sqrt
 from pathlib import Path
@@ -17,6 +19,34 @@ HERE = Path(__file__).resolve().parent
 FIRST_SEED = 2026120501
 CONFIRMATION_REPS = 20_000
 ERROR = 0.05
+
+
+def localized_pairs(path: Path, design: dict) -> list[dict[str, str]]:
+    widths = design["burst_widths"]
+    backgrounds = [Decimal(str(value)) for value in design["global_shifts"]]
+    shifts = [Decimal(str(value)) for value in design["burst_shifts"]]
+    expected = set(product(widths, backgrounds, shifts))
+    if len(expected) != len(widths) * len(backgrounds) * len(shifts):
+        raise ValueError("the declared burst grid has duplicate cells")
+
+    observed = {}
+    with path.open(newline="", encoding="utf-8") as file:
+        for row in csv.DictReader(file):
+            if row["scenario"] != "additive" or row["baseline"] != "min":
+                continue
+            width = int(row["burst_width"])
+            if width == 0:
+                continue
+            cell = (width, Decimal(row["global_shift"]), Decimal(row["burst_shift"]))
+            if cell in observed:
+                raise ValueError(f"duplicate burst grid cell {cell}")
+            if cell not in expected:
+                raise ValueError(f"undeclared burst grid cell {cell}")
+            observed[cell] = row
+    missing = expected - observed.keys()
+    if missing:
+        raise ValueError(f"missing burst grid cells {sorted(missing)}")
+    return list(observed.values())
 
 
 def confirm(contrast: dict, decisions: Decisions, seed: int) -> dict:
@@ -42,18 +72,14 @@ def confirm(contrast: dict, decisions: Decisions, seed: int) -> dict:
 
 def results() -> dict:
     design = json.loads((HERE / "design.json").read_text(encoding="utf-8"))
+    original = localized_pairs(HERE / "paired.csv", design)
+    cells = len(original)
     settings = design["plan"]
     plan = AuditPlan(settings["n_calibration"], settings["rank"], settings["batch_size"],
                      tuple(settings["windows"]))
     decisions = Decisions(ExactAudit(plan), Fraction(settings["alpha"]))
-    cells = len(design["burst_widths"]) * len(design["global_shifts"]) * len(design["burst_shifts"])
     radius = sqrt(2 * log(2 * cells / ERROR) / design["replicates"])
     keys = ("largest_product_gain_vs_min", "largest_product_loss_vs_min")
-    with (HERE / "paired.csv").open(newline="", encoding="utf-8") as file:
-        original = [row for row in csv.DictReader(file) if row["scenario"] == "additive" and
-                    row["baseline"] == "min" and int(row["burst_width"]) > 0]
-    if len(original) != cells:
-        raise ValueError("the original paired export does not cover the planned burst grid")
     extremes = [rule(original, key=lambda row: float(row["difference"])) for rule in (max, min)]
     contrasts = []
     for i, (key, source) in enumerate(zip(keys, extremes)):

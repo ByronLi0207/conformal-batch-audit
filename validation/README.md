@@ -35,6 +35,8 @@ The [total-runs comparison](r4_runs.md) applies the Wald–Wolfowitz lower-tail 
 
 The [score-rank scan](r5_rank_scan.md) uses the full ranked audit scores and calibrates overlapping windows by exact permutation enumeration. The comparison with product and count holds marginal null size fixed and gives exact powers for the same shifted score samples.
 
+The [pooled-rank comparison](r6_pooled_ranks.md) ranks calibration and audit scores together and computes exact power for the same nonlinear shifts. The [randomized-component Tippett comparison](r6_tippett.md) compares three rules at 5% marginal size over the original count-preserving layouts.
+
 ## Conditional risk and stationary dependence
 
 [Conditional risk](conditional.csv) enumerates the rejection fraction at every possible miss total. It then averages those fractions using binomial weights for an already fixed threshold with i.i.d. misses. The same code recovers the nonrandomized marginal size exactly when averaging with the beta-binomial count law. For example, the product rejection rate in this design ranges from **3.14%** at a 10% miss probability to **21.44%** at 20%. This is an exact calculation for the stated conditional model.

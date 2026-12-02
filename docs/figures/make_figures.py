@@ -5,7 +5,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from figure_style import COLORS, SANS, finish, label_bars, new_figure, style_axes
+from figure_style import COLORS, SANS, finish, new_figure, style_axes
 
 
 FIGURE_DIR = Path(__file__).resolve().parent
@@ -51,8 +51,8 @@ def plot_example(results: dict[str, Any]) -> None:
         misses = set(example["miss_positions"])
         covered = [position for position in positions if position not in misses]
         ax.hlines(y, 1, batch_size, color=COLORS["grid"], linewidth=0.65)
-        ax.scatter(covered, [y] * len(covered), s=13, color=COLORS["neutral"], zorder=3)
-        ax.vlines(sorted(misses), y - 0.15, y + 0.15, color=COLORS["main"], linewidth=2.25)
+        ax.scatter(covered, [y] * len(covered), s=16, color=COLORS["neutral"], zorder=3)
+        ax.vlines(sorted(misses), y - 0.16, y + 0.16, color=COLORS["main"], linewidth=2.55)
         ax.text(-8.4, y, label, color=COLORS["ink"], fontsize=11.2, va="center", family=SANS)
         ax.text(batch_size + 2.0, y, p_label(example["p_values"]["product"]["value"]),
                 color=COLORS["ink"], fontsize=11.2, va="center", family=SANS)
@@ -94,12 +94,10 @@ def plot_cover(results: dict[str, Any]) -> None:
     rates = [100 * count, 100 * joint, 100 * naive]
     cutoff = 100 * alpha
     centers = [0.10, 0.62, 1.14]
-    bars = ax.barh(centers, rates, height=0.36,
-                   color=[COLORS["neutral"], COLORS["neutral"], COLORS["main"]])
-    for rate, y in zip(rates[:2], centers):
-        ax.text(rate - 0.14, y, f"{rate:.2f}%", color=COLORS["ink"], fontsize=10.5,
+    ax.barh(centers, rates, height=0.36, color=[COLORS["neutral"], COLORS["neutral"], COLORS["main"]])
+    for rate, y, ink in zip(rates, centers, (COLORS["ink"], COLORS["ink"], "white")):
+        ax.text(rate - 0.18, y, f"{rate:.2f}%", color=ink, fontsize=12,
                 va="center", ha="right", family=SANS)
-    label_bars(ax, bars[2:], fmt="{:.2f}%", pad=0.30)
     ax.set_yticks(centers, ["Exact count only", "Exact joint audit", "Naive binomial"])
     ax.tick_params(axis="y", labelsize=11.0, colors=COLORS["ink"], pad=10)
     ax.set_xlim(0, 12.7)

@@ -1,15 +1,11 @@
 """Conservative inference when scores at the cutoff are always covered."""
 
-from bisect import bisect_right
 from fractions import Fraction
-from itertools import product
-from typing import Iterable, NamedTuple, Sequence
+from heapq import heappop, heappush
+from itertools import accumulate
+from typing import Iterable, Mapping, NamedTuple, Sequence
 
 from .core import ExactAudit, Score, _checked_scores, _check_plan_score_lengths
-
-
-# Limit enumeration to at most 4,096 evaluations after building the null table.
-_MAX_COMPLETION_TIES = 12
 
 
 class ClosedAuditResult(NamedTuple):
@@ -26,42 +22,104 @@ class ClosedAuditResult(NamedTuple):
         """Identify how the reported product p-value was obtained."""
         if self.tied_audit_count == 0:
             return "no-audit-ties"
-        if self.tied_audit_count <= _MAX_COMPLETION_TIES:
-            return "max-completion"
-        return "count-envelope"
+        return "max-completion"
+
+
+def _maximum_additions(
+    optional: Sequence[int], contents: Mapping[int, Sequence[tuple[int, int]]],
+    caps: Mapping[int, int],
+) -> int:
+    """Maximize the number of tied positions set to one under the window caps."""
+    m = len(optional)
+    edges: list[list[tuple[int, int]]] = [[] for _ in range(m + 1)]
+    for i, free in enumerate(optional):
+        edges[i].append((i + 1, free))
+        edges[i + 1].append((i, 0))
+    for width, cap in caps.items():
+        for start, (fixed, free) in enumerate(contents[width]):
+            available = cap - fixed
+            if available < 0:
+                return -1
+            if available < free:
+                edges[start].append((start + width, available))
+
+    # An edge u -> v with weight c encodes X[v] - X[u] <= c for
+    # the prefix counts of added misses. Shortest distances from X[0]=0
+    # attain the componentwise greatest feasible integer prefix counts.
+    distances = [0] + [m + 1] * m
+    pending = [(0, 0)]
+    while pending:
+        distance, position = heappop(pending)
+        if distance != distances[position]:
+            continue
+        if position == m:
+            return distance
+        for target, weight in edges[position]:
+            upper = distance + weight
+            if upper < distances[target]:
+                distances[target] = upper
+                heappush(pending, (upper, target))
+    raise ArithmeticError("the finite prefix graph must reach the last position")
+
+
+def _best_scan_tail(
+    audit: ExactAudit, k: int, additions: int, optional: Sequence[int],
+    contents: Mapping[int, Sequence[tuple[int, int]]],
+) -> Fraction:
+    scans = audit.scan_tails[k]
+    support = tuple(scans)
+    local = audit.local_tails[k]
+    lower, upper = 0, len(support)
+    # The smallest raw tail is always feasible. Larger thresholds require
+    # smaller caps because each local hypergeometric tail decreases in count.
+    while lower + 1 < upper:
+        middle = (lower + upper) // 2
+        raw = support[middle]
+        caps = {width: sum(tail >= raw for tail in local[width]) - 1 for width in contents}
+        # If a legal completion can add more than we need, delete any extra
+        # added ones. Removing ones preserves every window upper bound.
+        if _maximum_additions(optional, contents, caps) >= additions:
+            lower = middle
+        else:
+            upper = middle
+    return scans[support[lower]]
 
 
 def _closed_fusion_bounds(
     audit: ExactAudit, misses: Sequence[int], tied_positions: Sequence[int],
-    *, methods: Sequence[str], max_ties: int = _MAX_COMPLETION_TIES,
+    *, methods: Sequence[str],
 ) -> dict[str, Fraction]:
-    """Bound calibrated fusions over all feasible assignments of the cutoff ties."""
+    """Maximize calibrated fusions over all assignments of the cutoff ties."""
+    literal = audit.evaluate(misses)
     if not tied_positions:
-        result = audit.evaluate(misses)
-        return {method: getattr(result, f"p_{method}") for method in methods}
-    if len(tied_positions) <= max_ties:
-        completion = list(misses)
-        bounds = dict.fromkeys(methods, Fraction(0))
-        for tie_misses in product((0, 1), repeat=len(tied_positions)):
-            for position, miss in zip(tied_positions, tie_misses):
-                completion[position] = miss
-            result = audit.evaluate(completion)
-            for method in methods:
-                bounds[method] = max(bounds[method], getattr(result, f"p_{method}"))
-            if all(bound == 1 for bound in bounds.values()):
-                break
-        return bounds
+        return {method: getattr(literal, f"p_{method}") for method in methods}
 
-    # Both AC and min(A, C) are at most A. The strict count gives the
-    # largest possible A because turning ties into misses increases K.
-    count_tail = audit.count_tails[sum(misses)]
-    bounds = {}
-    for method in methods:
-        cdf = audit.joint_tails[method]
-        levels = tuple(cdf)
-        at = bisect_right(levels, count_tail)
-        bounds[method] = cdf[levels[at - 1]] if at else Fraction(0)
-    return bounds
+    def fused(count: Fraction, scan: Fraction) -> dict[str, Fraction]:
+        scores = {"product": count * scan, "min": min(count, scan)}
+        return {method: scores[method] for method in methods}
+
+    best = fused(literal.p_count, literal.p_scan)
+    optional = [0] * len(misses)
+    for position in tied_positions:
+        optional[position] = 1
+    fixed_prefix = tuple(accumulate(misses, initial=0))
+    optional_prefix = tuple(accumulate(optional, initial=0))
+    contents = {
+        width: tuple((fixed_prefix[start + width] - fixed_prefix[start],
+                      optional_prefix[start + width] - optional_prefix[start])
+                     for start in range(len(misses) - width + 1))
+        for width in audit.plan.windows if width < len(misses)
+    }
+    for additions in range(1, len(tied_positions) + 1):
+        k = literal.miss_count + additions
+        count = audit.count_tails[k]
+        # Each raw fusion is at most its count tail, which decreases in k.
+        if count <= min(best.values()):
+            break
+        scan = _best_scan_tail(audit, k, additions, optional, contents)
+        for method, score in fused(count, scan).items():
+            best[method] = max(best[method], score)
+    return {method: audit.joint_tails[method][score] for method, score in best.items()}
 
 
 def score_closed_batch(
@@ -71,16 +129,12 @@ def score_closed_batch(
 ) -> ClosedAuditResult:
     """Audit closed endpoints without randomizing equal audit scores.
 
-    The observed misses use strict score exceedance. Up to 12 audit scores
-    tied at the cutoff, maximize the product p-value over every attainable
-    completion. Any subset of tied audit scores can lie above the cutoff
-    calibrator in a tie ordering, so this maximum dominates every ordinary
-    randomized product p-value for the same scores.
-
-    Above 12 ties, use G(A(K_closed)), where A is the decreasing count tail
-    and G is the product null CDF. Each completion has at least K_closed
-    misses and a scan p-value at most one, so this bound dominates the same
-    maximum. Both bounds give conservative inference under joint exchangeability.
+    The observed misses use strict score exceedance. The product p-value
+    bound is the maximum over attainable completions of the cutoff ties.
+    At each possible miss total, a shortest-path search over window-count
+    constraints gives the largest attainable scan tail without enumerating
+    tie assignments. Any subset of the ties can be above the cutoff under
+    tie randomization, so the maximum is conservative under exchangeability.
     """
     calibration = _checked_scores(calibration_scores, "calibration scores")
     observed = _checked_scores(audit_scores, "audit scores").keys

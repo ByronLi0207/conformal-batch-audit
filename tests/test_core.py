@@ -1,6 +1,7 @@
 from fractions import Fraction
 from itertools import combinations, product
 from math import comb
+from numbers import Integral, Real
 
 import pytest
 
@@ -132,6 +133,49 @@ def test_binary_batch_and_null_controls_are_validated():
         audit.boundary("scan", Fraction(1, 20))
     with pytest.raises(ValueError):
         audit.boundary("iid", Fraction(1, 20))
+
+
+def test_external_real_probability_uses_exact_ratio_without_decimal_display_rounding():
+    class RatioScalar:
+        def as_integer_ratio(self):
+            return ((1 << 60) - 1, 20 << 60)
+
+        def __str__(self):
+            return "0.05"
+
+    Real.register(RatioScalar)
+    audit = ExactAudit(AuditPlan(19, 19, 1, (1,)))
+    assert audit.null_size("count", 0.05) == Fraction(1, 20)
+    assert audit.null_size("count", RatioScalar()) == 0
+
+
+def test_external_integral_probability_normalizes_fixed_width_terms_before_comparison():
+    class FixedWidthInt:
+        def __int__(self):
+            return 1
+
+        @property
+        def numerator(self):
+            return self
+
+        @property
+        def denominator(self):
+            return self
+
+        def __eq__(self, other):
+            return 1 == other
+
+        def __mul__(self, other):
+            if other > (1 << 63) - 1:
+                raise OverflowError("integer too large for the fixed-width representation")
+            return other
+
+        __rmul__ = __mul__
+
+    Integral.register(FixedWidthInt)
+    audit = ExactAudit(AuditPlan(39, 36, 40, (4, 7)))
+    assert audit.null_size("product", FixedWidthInt()) == 1
+    assert audit.boundary("count", FixedWidthInt()) == (Fraction(1), Fraction(1))
 
 
 def test_maxima_reject_review_profile_with_attainable_scan_score():

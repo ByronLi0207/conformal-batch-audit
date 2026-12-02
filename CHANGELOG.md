@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Freeze the CLI analysis mode and alarm rule in each new plan. Normalize probability inputs from numerical scalar types.
+- Solve the closed-endpoint completion maximum exactly through window feasibility and use one score comparison for weather labels and ties.
+- Validate each power-grid cell, add randomized Tippett and pooled-rank comparisons, and define a cross-version verification workflow.
+- Synchronize untouched paste fields with chart edits, mark conflicting drafts and split the mobile fusion equations.
 - Make null tables read-only, verify archived plan digests, and retain exact decision p-values when decimal display would mislead.
 - Add exact fixed-horizon calibration to the Python API and correct the closed-endpoint minimum diagnostic in the weather replay.
 - Add independent grid confirmation, simultaneous Monte Carlo intervals, and an equal-size rank-sum scan comparison.

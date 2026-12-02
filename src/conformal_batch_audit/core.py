@@ -520,7 +520,12 @@ def _probability(value: Probability) -> Fraction:
         # Use decimal input semantics at common thresholds such as 0.05.
         p = Fraction(str(value))
     else:
-        p = Fraction(value)
+        # Normalize foreign integral and rational terms to Python integers and
+        # preserve the exact ratio of non-native binary floating-point types.
+        try:
+            p = Fraction(_score_key(value, "alpha"))
+        except ValueError as error:
+            raise ValueError("alpha must be finite") from error
     if not 0 <= p <= 1:
         raise ValueError("alpha must be between 0 and 1")
     return p

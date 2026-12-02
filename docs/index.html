@@ -50,6 +50,7 @@
             <g id="chart-plot"></g>
         </svg>
         <p class="readout" id="result" role="status" aria-live="polite"></p>
+        <p class="edit-hint">Click a mark on the selected row to toggle a miss.</p>
         <details id="component-details">
             <summary>Component and comparison p-values</summary>
             <dl class="component-values">
@@ -60,16 +61,20 @@
             </dl>
         </details>
         <noscript><p class="readout">Enable JavaScript to calculate the audit.</p></noscript>
-        <figcaption id="batch-caption">Figure 1. Blue ticks mark misses and gray dots mark covered predictions. The bracket shows the strongest window when the scan p-value is below 1. Click a mark on the selected row to toggle a miss. The rank-36 cutoff uses 39 calibration scores and scan widths 4 and 7. <a href="audit-data.js">Exact browser data</a>. ByronLi0207/conformal-batch-audit.</figcaption>
+        <figcaption id="batch-caption">
+            Figure 1. Blue ticks mark misses. The bracket shows the strongest window when the scan p-value is below 1. The cutoff is rank 36 of 39 and the scan widths are 4 and 7.
+            <span class="figure-source"><a href="audit-data.js">Exact browser data</a></span>
+        </figcaption>
     </figure>
 
     <details id="sequence-input">
         <summary>Paste a sequence</summary>
         <form id="paste-form" novalidate>
             <label for="sequence">Enter 40 digits in one string or as individual digits separated by spaces or commas. Use 0 for covered and 1 for missed.</label>
-            <textarea id="sequence" rows="2" spellcheck="false" aria-describedby="paste-error"></textarea>
+            <textarea id="sequence" rows="2" spellcheck="false" aria-describedby="paste-error paste-conflict"></textarea>
             <p id="paste-error" role="alert" hidden></p>
-            <button type="submit">Apply sequence</button>
+            <p id="paste-conflict" role="status" hidden>The chart changed after this draft began. You can replace the current batch with the draft.</p>
+            <button type="submit" id="paste-submit">Apply sequence</button>
         </form>
     </details>
 
@@ -117,17 +122,26 @@
     </div>
     <p>For each width, the cap <var>c</var><sub><var>w</var></sub>(<var>s</var>, <var>k</var>) is the largest window count whose local tail exceeds <var>s</var>, or −1 when none exists. The dynamic program counts <var>L</var><sub><var>c</var></sub>(<var>k</var>) by appending bits to a prefix and retaining extensions that satisfy every completed window cap. The scan p-value is <var>C</var><sub><var>K</var></sub>(<var>S</var>), which already accounts for the search over overlapping windows. The strongest window marks where to inspect the batch.</p>
     <h3>Combination of the two tests</h3>
-    <p>For either <var>f</var>(<var>a</var>, <var>c</var>) = <var>ac</var> or <var>f</var>(<var>a</var>, <var>c</var>) = min(<var>a</var>, <var>c</var>), let <var>G</var><sub><var>f</var></sub> be the exact null distribution function of the combined statistic. Let <var>d</var><sub><var>k</var>,<var>s</var></sub> count words with <var>K</var> = <var>k</var> and <var>S</var> = <var>s</var>.</p>
+    <p>Use <var>f</var>(<var>a</var>, <var>c</var>) = <var>ac</var> for the product rule or <var>f</var>(<var>a</var>, <var>c</var>) = min(<var>a</var>, <var>c</var>) for the minimum rule. Let <var>d</var><sub><var>k</var>,<var>s</var></sub> count words with <var>K</var> = <var>k</var> and <var>S</var> = <var>s</var>. Write <var>b</var><sub><var>k</var>,<var>s</var></sub> for their joint null mass and <var>T</var><sub><var>k</var>,<var>s</var></sub> for the combined statistic.</p>
     <div class="equation">
-        <math display="block" aria-label="G sub f of t sums over k and s the count mass b of k times d sub k s divided by m choose k, multiplied by the indicator that f of A of k and C sub k of s is at most t.">
+        <math display="block" aria-label="The joint null mass b sub k s equals b of k times d sub k s divided by m choose k.">
+            <msub><mi>b</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub><mo>=</mo>
+            <mfrac><mrow><mi>b</mi><mo>(</mo><mi>k</mi><mo>)</mo><msub><mi>d</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub></mrow>
+                <mrow><mo>(</mo><mfrac linethickness="0"><mi>m</mi><mi>k</mi></mfrac><mo>)</mo></mrow></mfrac><mo>.</mo>
+        </math>
+        <math display="block" aria-label="The statistic T sub k s equals f of A of k and C sub k of s.">
+            <msub><mi>T</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub><mo>=</mo>
+            <mi>f</mi><mo>(</mo><mi>A</mi><mo>(</mo><mi>k</mi><mo>)</mo><mo>,</mo><msub><mi>C</mi><mi>k</mi></msub><mo>(</mo><mi>s</mi><mo>)</mo><mo>)</mo><mo>.</mo>
+        </math>
+        <math display="block" aria-label="G sub f of t sums the joint null mass for every k and s whose statistic T sub k s is at most t.">
             <msub><mi>G</mi><mi>f</mi></msub><mo>(</mo><mi>t</mi><mo>)</mo><mo>=</mo>
             <munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mi>m</mi></munderover>
-            <mi>b</mi><mo>(</mo><mi>k</mi><mo>)</mo><munder><mo>∑</mo><mi>s</mi></munder>
-            <mfrac><msub><mi>d</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub><mrow><mo>(</mo><mfrac linethickness="0"><mi>m</mi><mi>k</mi></mfrac><mo>)</mo></mrow></mfrac>
-            <mn>𝟙</mn><mo>{</mo><mi>f</mi><mo>(</mo><mi>A</mi><mo>(</mo><mi>k</mi><mo>)</mo><mo>,</mo><msub><mi>C</mi><mi>k</mi></msub><mo>(</mo><mi>s</mi><mo>)</mo><mo>)</mo><mo>≤</mo><mi>t</mi><mo>}</mo><mo>.</mo>
+            <munder><mo>∑</mo><mi>s</mi></munder>
+            <msub><mi>b</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub>
+            <mn>𝟙</mn><mo>{</mo><msub><mi>T</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub><mo>≤</mo><mi>t</mi><mo>}</mo><mo>.</mo>
         </math>
-        <math display="block" aria-label="The joint p-value p sub f is G sub f evaluated at f of A of K and C sub K of S.">
-            <msub><mi>p</mi><mi>f</mi></msub><mo>=</mo><msub><mi>G</mi><mi>f</mi></msub><mo>(</mo><mi>f</mi><mo>(</mo><mi>A</mi><mo>(</mo><mi>K</mi><mo>)</mo><mo>,</mo><msub><mi>C</mi><mi>K</mi></msub><mo>(</mo><mi>S</mi><mo>)</mo><mo>)</mo><mo>)</mo><mo>.</mo>
+        <math display="block" aria-label="The joint p-value p sub f is G sub f evaluated at T sub K S.">
+            <msub><mi>p</mi><mi>f</mi></msub><mo>=</mo><msub><mi>G</mi><mi>f</mi></msub><mo>(</mo><msub><mi>T</mi><mrow><mi>K</mi><mo>,</mo><mi>S</mi></mrow></msub><mo>)</mo><mo>.</mo>
         </math>
     </div>
     <p>The page flags when the product p-value is at most 5%. The minimum rule is a separately calibrated comparison. The binomial baseline uses independent misses with probability (<var>n</var> + 1 − <var>q</var>)/(<var>n</var> + 1). A common cutoff can induce dependence, even for independent scores before calibration.</p>
@@ -143,7 +157,7 @@
 
     <h2 id="limitations">Limitations of the audit</h2>
     <p>The joint guarantee applies to one prespecified batch under joint exchangeability, averaging over calibration and audit draws and tie breaking. With a fixed cutoff, the scan alone can test placement when audit positions are exchangeable conditional on the count. Repeated looks, model updates, adaptive windows and serial dependence require a separate analysis. The displayed window is descriptive.</p>
-    <p>An additional miss can increase the product p-value because the conditional scan uses a different total. The count-only p-value decreases as misses are added. For intervals that always cover cutoff ties, run the Python package's closed-endpoint audit with <code>--closed</code>.</p>
+    <p>An additional miss can increase the product p-value because the conditional scan uses a different total. The count-only p-value decreases as misses are added. For intervals that always cover cutoff ties, freeze a closed-endpoint plan with <code>plan --closed</code>.</p>
 
     <h2 id="reproduce">Installation and reproduction</h2>
     <p>From the repository root, run the example on the bundled scores. Run <code>make all</code> to regenerate the validation outputs and browser tables.</p>

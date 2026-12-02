@@ -10,7 +10,7 @@ import json
 import math
 from pathlib import Path
 import re
-from typing import Optional, Sequence, TextIO, Union, cast
+from typing import NamedTuple, Optional, Sequence, TextIO, Union, cast
 
 from . import AuditPlan, ExactAudit, score_batch, score_closed_batch
 from ._rational import encode_rational
@@ -23,6 +23,13 @@ _ASCII_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[
 _DECIMAL_RATIO = re.compile(r"[+-]?[0-9]+\s*/\s*[0-9]+")
 _HEX_RATIO = re.compile(r"[+-]?0[xX][0-9a-fA-F]+\s*/\s*0[xX][0-9a-fA-F]+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_ANALYSIS_MODES = ("randomized", "closed")
+_ALARM_RULES = ("product", "count")
+
+
+class _AnalysisSettings(NamedTuple):
+    analysis_mode: str
+    alarm_rule: str
 
 
 def parse_alpha(value: str) -> Fraction:
@@ -119,16 +126,17 @@ def _unique_plan_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def _read_frozen_plan(
     path: Path, expected_sha256: Optional[str] = None,
-) -> tuple[AuditPlan, Fraction, Optional[int], Optional[InputDigests]]:
+) -> tuple[AuditPlan, Fraction, Optional[int], Optional[InputDigests], Optional[_AnalysisSettings]]:
     content = path.read_bytes()
     if expected_sha256 is not None and sha256(content).hexdigest() != expected_sha256:
         raise ValueError(f"{path}: plan SHA-256 does not match the recorded fingerprint")
     data = json.loads(content.decode("utf-8-sig"), object_pairs_hook=_unique_plan_object)
     required = {"n_calibration", "rank", "batch_size", "windows", "alpha"}
-    optional = {"tie_seed", "input_sha256"}
+    settings_fields = {"analysis_mode", "alarm_rule"}
+    optional = {"tie_seed", "input_sha256"} | settings_fields
     if not isinstance(data, dict) or not required <= data.keys() <= required | optional:
         raise ValueError("plan must contain n_calibration, rank, batch_size, windows and alpha. "
-                         "tie_seed and input_sha256 are optional")
+                         "Allowed additional fields are tie_seed, input_sha256, analysis_mode and alarm_rule")
     if not isinstance(data["windows"], list):
         raise ValueError("plan windows must be an array of integers")
     for key in ("n_calibration", "rank", "batch_size"):
@@ -141,18 +149,28 @@ def _read_frozen_plan(
     ):
         raise ValueError("plan input_sha256 must contain lowercase SHA-256 strings for calibration and batch")
     tie_seed = parse_tie_seed(data.get("tie_seed"))
+    settings = None
+    if settings_fields & data.keys():
+        if not settings_fields <= data.keys():
+            raise ValueError("plan must specify analysis_mode and alarm_rule together")
+        if data["analysis_mode"] not in _ANALYSIS_MODES or data["alarm_rule"] not in _ALARM_RULES:
+            raise ValueError("plan analysis_mode must be randomized or closed, and alarm_rule must be product or count")
+        settings = _AnalysisSettings(data["analysis_mode"], data["alarm_rule"])
+    elif expected_sha256 is not None:
+        raise ValueError("plan SHA-256 requires explicit analysis_mode and alarm_rule. Recreate this legacy plan.")
     plan = AuditPlan(data["n_calibration"], data["rank"], data["batch_size"],
                      tuple(data["windows"]))
-    return plan, parse_alpha(data["alpha"]), tie_seed, digests
+    return plan, parse_alpha(data["alpha"]), tie_seed, digests, settings
 
 
 def read_plan(path: Path) -> tuple[AuditPlan, Fraction, Optional[int]]:
-    plan, alpha, tie_seed, _ = _read_frozen_plan(path)
+    plan, alpha, tie_seed, _, _ = _read_frozen_plan(path)
     return plan, alpha, tie_seed
 
 
 def plan_payload(
     plan: AuditPlan, alpha: Fraction, tie_seed: Optional[int], input_sha256: Optional[InputDigests] = None,
+    *, settings: Optional[_AnalysisSettings] = None,
 ) -> dict:
     payload = {
         "n_calibration": plan.n_calibration, "rank": plan.rank,
@@ -161,6 +179,8 @@ def plan_payload(
     }
     if input_sha256 is not None:
         payload["input_sha256"] = input_sha256
+    if settings is not None:
+        payload.update(analysis_mode=settings.analysis_mode, alarm_rule=settings.alarm_rule)
     return payload
 
 
@@ -200,7 +220,14 @@ def score_report(
     plan: AuditPlan, alpha: Fraction, tie_seed: Optional[int],
     calibration: Sequence[InputScore], batch: Sequence[InputScore],
     *, closed: bool = False, input_sha256: Optional[InputDigests] = None,
+    settings: Optional[_AnalysisSettings] = None,
 ) -> dict:
+    alarm_rule = "product"
+    if settings is not None:
+        if closed and settings.analysis_mode != "closed":
+            raise ValueError("--closed conflicts with the analysis mode fixed in the plan")
+        closed = settings.analysis_mode == "closed"
+        alarm_rule = settings.alarm_rule
     if closed and tie_seed is not None:
         raise ValueError("--closed cannot be used with a fixed tie_seed")
     _check_input_sizes(plan, len(calibration), len(batch))
@@ -244,14 +271,16 @@ def score_report(
         product_p = stat.p_product
         extra = {}
         if tie_seed is None:
-            exact_size, size_encoding = encode_rational(audit.null_size("product", alpha))
+            exact_size, size_encoding = encode_rational(audit.null_size(alarm_rule, alpha))
         if tie_seed is not None or scored.tie_seed is not None:
             extra["tie_mode"] = "replay" if tie_seed is not None else "random"
 
     threshold = raw_threshold if distinct is None else distinct[int(raw_threshold)]
     miss_count = sum(misses)
+    decision_p = p_values["count"] if alarm_rule == "count" else product_p
+    alert = decision_p <= alpha
     report = {
-        "plan": plan_payload(plan, alpha, tie_seed, input_sha256),
+        "plan": plan_payload(plan, alpha, tie_seed, input_sha256, settings=settings),
         "threshold": report_threshold(threshold),
         "tie_seed_used": hex(tie_seed_used) if tie_seed_used is not None else None,
         "miss_count": miss_count,
@@ -260,14 +289,17 @@ def score_report(
     }
     if not closed:
         report["strongest_window"] = strongest_window
-    report.update({
-        "p_values": {method: _probability_payload(value) for method, value in p_values.items()},
-        "product_alert": product_p <= alpha,
-        "exact_product_size": exact_size,
-        **extra,
-    })
+    report["p_values"] = {method: _probability_payload(value) for method, value in p_values.items()}
+    if alarm_rule == "product":
+        report.update(product_alert=alert, exact_product_size=exact_size)
+    if settings is not None:
+        report.update(alert=alert, exact_alarm_size=exact_size)
+    report.update(extra)
     if size_encoding is not None:
-        report["exact_product_size_encoding"] = size_encoding
+        if alarm_rule == "product":
+            report["exact_product_size_encoding"] = size_encoding
+        if settings is not None:
+            report["exact_alarm_size_encoding"] = size_encoding
     return report
 
 
@@ -279,17 +311,24 @@ def print_report(report: dict) -> None:
         print("The plan matches its recorded SHA-256 fingerprint.")
     if "input_sha256" in plan:
         print("Both input files match the frozen SHA-256 fingerprints.")
-    verdict = "ALERT" if report["product_alert"] else "No alert"
+    alarm_rule = plan.get("alarm_rule", "product")
+    alert = report["alert"] if "alert" in report else report["product_alert"]
+    verdict = "ALERT" if alert else "No alert"
     replay = report.get("tie_mode") == "replay"
     closed = report.get("tie_mode") == "closed"
-    decision_type = "exact product rule"
-    if replay:
+    decision_type = f"exact {alarm_rule} rule"
+    if alarm_rule == "count":
+        if replay:
+            decision_type = "count rule on recorded tie ordering"
+        elif closed:
+            decision_type = "conservative count rule"
+    elif replay:
         decision_type = "recorded tie ordering"
     elif closed:
         decision_type = "conservative product upper bound"
     print(f"{verdict} at alpha={plan['alpha']} ({decision_type}).")
     alpha = parse_alpha(plan["alpha"])
-    decision_method = "product_bound" if closed else "product"
+    decision_method = "product_bound" if closed and alarm_rule == "product" else alarm_rule
     labels = {"iid": "iid (comparison only)", "product_bound": "product upper bound"}
     for method, result in report["p_values"].items():
         shown = result.get("scientific")
@@ -297,11 +336,14 @@ def print_report(report: dict) -> None:
             shown = format(result["value"], ".8g")
         if method == decision_method:
             rounded = Fraction(Decimal(shown))
-            changed_decision = (rounded <= alpha) != report["product_alert"]
+            changed_decision = (rounded <= alpha) != alert
             changed_equality = (rounded == alpha) != (result["exact"] == plan["alpha"])
             if changed_decision or changed_equality:
                 shown = f"{result['exact']} (exact)"
-        print(f"  {labels.get(method, method):<22} p = {shown}")
+        label = labels.get(method, method)
+        if "alarm_rule" in plan and method not in (decision_method, "iid"):
+            label += " (diagnostic)"
+        print(f"  {label:<22} p = {shown}")
     if closed:
         ties = report["tied_audit_count"]
         scores = "score" if ties == 1 else "scores"
@@ -333,6 +375,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     design.add_argument("--windows", required=True, help="comma-separated window lengths")
     design.add_argument("--alpha", default="0.05")
     design.add_argument("--tie-seed", help="optional hexadecimal code for replaying tied scores")
+    design.add_argument("--closed", action="store_true", help="freeze closed endpoints for cutoff ties")
+    design.add_argument("--alarm-rule", choices=_ALARM_RULES, default="product",
+                        help="freeze the statistic that decides the alert (default: product)")
     design.add_argument("--calibration", type=Path, help="bind this exact calibration CSV to the plan")
     design.add_argument("--batch", type=Path, help="bind this exact ordered batch CSV to the plan")
     audit = sub.add_parser("audit", help="evaluate ordered score rows under a saved plan")
@@ -341,7 +386,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     audit.add_argument("--calibration", type=Path, required=True)
     audit.add_argument("--batch", type=Path, required=True)
     audit.add_argument("--closed", action="store_true",
-                       help="cover cutoff ties and use a conservative product upper bound")
+                       help="cover cutoff ties in a legacy plan without frozen analysis settings")
     audit.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
     args = parser.parse_args(argv)
 
@@ -354,6 +399,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             plan = AuditPlan(args.n_calibration, args.rank, args.batch_size, windows)
             tie_seed = parse_tie_seed(args.tie_seed)
             alpha = parse_alpha(args.alpha)
+            settings = _AnalysisSettings("closed" if args.closed else "randomized", args.alarm_rule)
+            if args.closed and tie_seed is not None:
+                raise ValueError("--closed cannot be used with a fixed tie_seed")
             if (args.calibration is None) != (args.batch is None):
                 raise ValueError("--calibration and --batch must be supplied together when binding a plan")
             preflight_plan(plan)
@@ -363,7 +411,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 batch, batch_digest = _read_fingerprinted_scores(args.batch)
                 _check_input_sizes(plan, len(calibration), len(batch))
                 digests = {"calibration": cal_digest, "batch": batch_digest}
-            print(json.dumps(plan_payload(plan, alpha, tie_seed, digests), indent=2))
+            print(json.dumps(plan_payload(plan, alpha, tie_seed, digests, settings=settings), indent=2))
             return 0
 
         expected_sha256 = None
@@ -371,7 +419,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             expected_sha256 = args.plan_sha256.lower()
             if not _SHA256.fullmatch(expected_sha256):
                 raise ValueError("plan SHA-256 must be a 64-digit hexadecimal fingerprint")
-        plan, alpha, tie_seed, digests = _read_frozen_plan(args.plan, expected_sha256)
+        plan, alpha, tie_seed, digests, settings = _read_frozen_plan(args.plan, expected_sha256)
         if digests is None:
             calibration, batch = read_scores(args.calibration), read_scores(args.batch)
         else:
@@ -379,6 +427,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             batch, _ = _read_fingerprinted_scores(args.batch, digests["batch"])
         report = score_report(
             plan, alpha, tie_seed, calibration, batch, closed=args.closed, input_sha256=digests,
+            settings=settings,
         )
         if expected_sha256 is not None:
             report["plan_sha256"] = expected_sha256

@@ -89,7 +89,15 @@ p_{f,\rm closed}=\max_{U\subseteq T}p_f(B\cup U)
 \le G_f\!\left(A(|B|)\right).
 $$
 
-For both product and minimum, $f(a,c)\le a$ when $c\le1$. Adding misses can only decrease the count tail and $G_f$ is nondecreasing. Since $p_{f,\rm rand}$ is super-uniform, either bound gives conservative inference under joint exchangeability. The implementation enumerates the attainable completions under its budget, then uses the count envelope on the right for larger tie groups. With no audit tie the sole completion recovers the ordinary p-value. The count tail $A(|B|)$ is also conservative because randomized ties can only add misses. The Python function `score_closed_batch` and CLI option `--closed` return the product bound with literal closed labels. The weather replay applies the same correction to its separate minimum result.
+For both product and minimum, $f(a,c)\le a$ when $c\le1$. Adding misses can only decrease the count tail and $G_f$ is nondecreasing. Since $p_{f,\rm rand}$ is super-uniform, the completion maximum gives conservative inference under joint exchangeability. The count tail $A(|B|)$ is also conservative because randomized ties can only add misses. The Python function `score_closed_batch` and a CLI plan created with `--closed` use literal closed labels. The weather replay evaluates each temperature by its calibration score, even if arithmetic rounds an interval endpoint slightly differently.
+
+To compute the completion maximum, fix a total $k$ and ask whether some completion can keep the minimum local tail at least $u$. For each width $w$, this condition gives a maximum window count $c_w$. Let $X_i$ count added misses through position $i$, with $X_0=0$. The increments satisfy $0\le X_{i+1}-X_i\le\mathbf 1\{i+1\in T\}$. For every window, require
+
+$$
+X_{i+w}-X_i\le c_w-|B\cap\{i+1,\ldots,i+w\}|.
+$$
+
+A negative right side is infeasible. The remaining constraints are nonnegative integer weighted edges. Shortest distances from prefix zero are the coordinatewise largest feasible prefixes. Feasibility at total $k$ holds if the last prefix reaches at least $k-|B|$, since deleting excess added misses preserves all upper bounds. A binary search over the attainable scan support gives the largest compatible scan p-value for that total. Both fusions are increasing in the scan p-value at fixed $k$. Maximize over totals, using the count envelope to skip totals that cannot improve the answer. In the 13-tie witness the exact product bound is 0.01082, verified over all 8,192 completions. The former count envelope for that witness was 0.66469. [Feasibility and floating-point witnesses](../validation/r6_closed.json)
 
 Using the ordinary joint p-value on strict-exceedance bits can exceed the nominal size. With only pooled ranks 69 and 70 tied in the reference design, the exact product rejection probabilities at a nominal 5% are 5.0933% for strict labels with the ordinary p-value, 4.3475% for the historical rule that used the count envelope on split ties, and 4.4965% for the completion maximum. In a separate small minimum-fusion example, the unadjusted strict-label rejection probability is 12.6984%. The completion maximum gives zero rejection probability for that particular score multiset. [Exact pooled-rank calculations](../validation/r5_closed.json) · [Clustered completion example](../validation/r2_closed.json)
 
@@ -102,6 +110,10 @@ $$
 $$
 
 The original matched scan applies this randomization in every $K=k$ stratum, with conditional size $\alpha$ at each $k$. The marginal comparison first mixes the conditional scan p-value distributions using the count masses $b(k)$, then applies one boundary and one boundary probability to the mixture. Both tests spend the same marginal size. The marginal rule can spend different amounts across miss totals, so their power can differ. The cluster study compares both policies and evaluates the pure-cluster power differences exactly by averaging over $K$ and the cluster start. For the archived replay with rare paired disagreements, it uses the total discordance probability to construct an exact conservative interval for the difference. [Exact and simulated comparisons](../validation/r2_study.md)
+
+For the randomized-component Tippett reference, randomize the count tail uniformly between its strict and inclusive tails. Independently randomize the scan tail uniformly between its conditional strict and inclusive tails given $K$. The randomized scan is uniform at every $K$ and independent of the count draw given $K$, so the two randomized p-values are independent uniforms marginally. Their minimum rejects at $1-\sqrt{1-\alpha}$. The comparison integrates both auxiliary uniforms rather than sampling them. [Tippett derivation and power](../validation/r6_tippett.md)
+
+A separate rank-sum comparison retains calibration information by ranking all scores together and returning the audit ranks to their planned positions. It calibrates the minimum window tail under uniform pooled-rank assignments and calculates power under the same score shifts used for the within-audit rank scan. [Pooled-rank calibration and power](../validation/r6_pooled_ranks.md)
 
 For an already fitted cutoff with i.i.d. audit misses at probability $p$, the same nonrandomized joint rule has conditional rejection probability
 

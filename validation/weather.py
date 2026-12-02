@@ -90,10 +90,15 @@ class AuditDay:
         return self.forecast + self.cutoff
 
     @property
-    def miss(self) -> Optional[int]:
+    def score(self) -> Optional[float]:
         if self.observed is None:
             return None
-        return int(self.observed < self.lower or self.observed > self.upper)
+        return abs(self.observed - self.forecast)
+
+    @property
+    def miss(self) -> Optional[int]:
+        score = self.score
+        return None if score is None else int(score > self.cutoff)
 
 
 def canonical_temperature(text: str) -> str:
@@ -228,7 +233,7 @@ def complete_words(bins: Sequence[Optional[int]]) -> Iterable[tuple[int, ...]]:
 
 def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[AuditDay]]:
     from conformal_batch_audit import AuditPlan, ExactAudit
-    from conformal_batch_audit.closed import _MAX_COMPLETION_TIES, _closed_fusion_bounds
+    from conformal_batch_audit.closed import _closed_fusion_bounds
 
     rows = snapshot_rows(snapshot)
     dates = {part: plan.dates(part) for part in ("fit", "calibration", "audit")}
@@ -261,7 +266,7 @@ def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[A
                 for day in dates["audit"]]
     labels = [row.miss for row in day_rows]
     misses = labels.count(1)
-    tied = [i for i, row in enumerate(day_rows) if row.observed in (row.lower, row.upper)]
+    tied = [i for i, row in enumerate(day_rows) if row.score == cutoff]
     words = list(complete_words(labels))
     completions = [auditor.evaluate(word) for word in words]
     p_values = {
@@ -269,9 +274,7 @@ def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[A
         for method in ("count", "scan", "product", "min", "iid")
     }
     if tied:
-        # Share the completion budget between missing labels and endpoint ties.
-        tie_budget = _MAX_COMPLETION_TIES - labels.count(None)
-        closed = [_closed_fusion_bounds(auditor, word, tied, methods=("product", "min"), max_ties=tie_budget)
+        closed = [_closed_fusion_bounds(auditor, word, tied, methods=("product", "min"))
                   for word in words]
         p_values.update({method: [result[method] for result in closed] for method in ("product", "min")})
     count_bounds = [min(c.miss_count for c in completions), max(c.miss_count for c in completions)]
@@ -541,7 +544,8 @@ def render_report(summary: dict, rows: Sequence[AuditDay]) -> str:
         f"The predeclared coverage target $c$ is {design['target_marginal_coverage']:.0%}, with rank $k = \\lceil c(n + 1) \\rceil$ for $n$ available calibration values. "
         f"Rank {design['rank']} among {design['n_calibration']} values gives a symmetric half-width of {audit['half_width_c']:.3f} °C. "
         f"Closed endpoints count as covered. This replay has {audit['threshold_ties_in_audit']} endpoint observations. "
-        "Labels use the interval values before display rounding. "
+        "Misses and ties compare the absolute residual with the same cutoff used in calibration. "
+        "Reported interval coordinates are for display. "
         "When endpoint ties occur, the product and minimum entries use conservative upper bounds over tie completions. "
         + outcome_note,
         "",

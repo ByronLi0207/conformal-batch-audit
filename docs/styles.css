@@ -56,6 +56,11 @@
     color: #752b2b;
 }
 
+#paste-conflict {
+    color: var(--muted);
+    margin: 0 0 8px;
+}
+
 #audit-chart {
     display: block;
     overflow: visible;
@@ -63,7 +68,7 @@
 
 #audit-chart .chart-rule {
     stroke: var(--grid);
-    stroke-width: 1px;
+    stroke-width: 1.25px;
 }
 
 #audit-chart .selected-rule {
@@ -81,7 +86,7 @@
 
 #audit-chart .miss-mark {
     stroke: var(--data);
-    stroke-width: 2.3px;
+    stroke-width: 3px;
 }
 
 #audit-chart .window-mark,
@@ -118,6 +123,16 @@
 
 #audit-chart .position-target {
     cursor: pointer;
+}
+
+.edit-hint {
+    color: var(--muted);
+    font-size: 14px;
+    margin: 2px 0 0;
+}
+
+.figure-source {
+    display: block;
 }
 
 #component-details {
@@ -198,5 +213,11 @@
 
     .controls output {
         flex: none;
+    }
+}
+
+@media (max-width: 380px) {
+    .equation math {
+        font-size: 14px;
     }
 }

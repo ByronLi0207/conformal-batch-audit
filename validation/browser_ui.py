@@ -30,13 +30,23 @@ def main() -> None:
 
         summary = page.locator("#sequence-input summary")
         sequence = page.locator("#sequence")
-        apply = page.get_by_role("button", name="Apply sequence")
+        apply = page.locator("#paste-submit")
+        preset.select_option("covered")
+        summary.click()
+        assert sequence.input_value() == "0" * 40
+        page.locator("#miss").check()
+        assert sequence.input_value() == "1" + "0" * 39
+        apply.click()
+        assert "97.5% coverage" in result.inner_text()
+
         summary.click()
         sequence.fill("0,1,0")
         summary.click()
         preset.select_option("covered")
         summary.click()
         assert sequence.input_value() == "0,1,0"
+        assert page.locator("#paste-conflict").is_visible()
+        assert apply.inner_text() == "Replace chart with draft"
         apply.click()
         assert page.locator("#paste-error").is_visible()
         assert "100.0% coverage" in result.inner_text()
@@ -48,9 +58,17 @@ def main() -> None:
         assert "0.0% coverage" in result.inner_text()
         summary.click()
         assert sequence.input_value() == bits
+        assert apply.inner_text() == "Apply sequence"
+        assert page.locator("#paste-conflict").is_hidden()
+        for width in (320, 390):
+            page.set_viewport_size({"width": width, "height": 900})
+            layouts = page.locator(".equation").evaluate_all(
+                "(elements) => elements.map(el => [el.clientWidth, el.scrollWidth])"
+            )
+            assert all(scroll <= client for client, scroll in layouts), (width, layouts)
         assert not errors, errors
         browser.close()
-    print("Browser UI: component disclosure, exact data link, draft and scan p=1 checks passed.")
+    print("Browser UI: edit synchronization, draft conflicts and mobile formula checks passed.")
 
 
 if __name__ == "__main__":

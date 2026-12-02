@@ -34,6 +34,7 @@ def test_plan_emits_explicit_frozen_design(capsys: pytest.CaptureFixture[str]) -
     assert json.loads(capsys.readouterr().out) == {
         "n_calibration": 4, "rank": 3, "batch_size": 5, "windows": [2, 4],
         "alpha": "1/20", "tie_seed": "0x1",
+        "analysis_mode": "randomized", "alarm_rule": "product",
     }
 
 
@@ -387,6 +388,85 @@ def test_trusted_plan_fingerprint_detects_changed_alpha_even_with_same_bound_csv
     output = capsys.readouterr()
     assert error.value.code == 2 and output.out == ""
     assert "plan SHA-256" in output.err
+
+
+def test_frozen_plan_pins_tie_analysis_with_same_bound_csvs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_scores(cal, [0] * 4)
+    write_scores(batch, [0] * 5)
+    monkeypatch.setattr(core, "randbelow", lambda limit: limit - 1)
+    create = ["plan", "--n-calibration", "4", "--rank", "4", "--batch-size", "5",
+              "--windows", "5", "--calibration", str(cal), "--batch", str(batch)]
+    args = ["audit", "--plan", str(plan), "--calibration", str(cal), "--batch", str(batch), "--json"]
+
+    assert main(create) == 0
+    plan.write_text(capsys.readouterr().out, encoding="utf-8")
+    digest = sha256(plan.read_bytes()).hexdigest()
+    assert main(args + ["--plan-sha256", digest]) == 0
+    ordinary = json.loads(capsys.readouterr().out)
+    assert ordinary["p_values"]["product"]["exact"] == "1/126"
+    assert ordinary["alert"] is True
+    with pytest.raises(SystemExit) as error:
+        main(args + ["--plan-sha256", digest, "--closed"])
+    output = capsys.readouterr()
+    assert error.value.code == 2 and output.out == ""
+    assert "analysis mode" in output.err
+
+    assert main(create + ["--closed"]) == 0
+    plan.write_text(capsys.readouterr().out, encoding="utf-8")
+    closed_digest = sha256(plan.read_bytes()).hexdigest()
+    assert main(args + ["--plan-sha256", closed_digest]) == 0
+    closed = json.loads(capsys.readouterr().out)
+    assert closed["plan"]["analysis_mode"] == "closed"
+    assert closed["plan"]["input_sha256"] == ordinary["plan"]["input_sha256"]
+    assert closed["p_values"]["product_bound"]["exact"] == "1"
+    assert closed["alert"] is False
+
+
+def test_legacy_plan_requires_mode_and_rule_only_for_digest_attestation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_plan(plan, tie_seed=None)
+    write_scores(cal, [0] * 4)
+    write_scores(batch, [0] * 5)
+    assert run_audit(plan, cal, batch, closed=True) == 0
+    assert json.loads(capsys.readouterr().out)["tie_mode"] == "closed"
+    digest = sha256(plan.read_bytes()).hexdigest()
+    with pytest.raises(SystemExit) as error:
+        main(["audit", "--plan", str(plan), "--calibration", str(cal), "--batch", str(batch),
+              "--plan-sha256", digest])
+    output = capsys.readouterr()
+    assert error.value.code == 2 and output.out == ""
+    assert "analysis_mode and alarm_rule" in output.err
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_count_alarm_is_prespecified_and_distinct_from_product_diagnostic(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], closed: bool,
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_scores(cal, list(range(39)))
+    write_scores(batch, [40 if i % 4 == 0 else 0 for i in range(40)])
+    create = ["plan", "--n-calibration", "39", "--rank", "36", "--batch-size", "40",
+              "--windows", "4,7", "--alarm-rule", "count", "--calibration", str(cal), "--batch", str(batch)]
+    assert main(create + (["--closed"] if closed else [])) == 0
+    plan.write_text(capsys.readouterr().out, encoding="utf-8")
+    args = ["audit", "--plan", str(plan), "--calibration", str(cal), "--batch", str(batch),
+            "--plan-sha256", sha256(plan.read_bytes()).hexdigest()]
+    assert main(args + ["--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["plan"]["alarm_rule"] == "count"
+    assert report["alert"] is True and "product_alert" not in report
+    assert report["p_values"]["count"]["exact"] == "810788632/22084063295"
+    product = "product_bound" if closed else "product"
+    assert report["p_values"][product]["exact"] == "166688964339/1651887934466"
+    assert report["exact_alarm_size"] == (None if closed else "810788632/22084063295")
+    assert main(args) == 0
+    output = capsys.readouterr().out
+    assert "ALERT" in output and "count rule" in output and "(diagnostic)" in output
 
 
 def test_fresh_tie_draw_keeps_size_and_exports_replay_code(

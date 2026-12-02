@@ -123,6 +123,27 @@ class WeatherTests(unittest.TestCase):
         self.assertEqual(audit["exact_p_value_ranges"]["min"], ["115/126", "115/126"])
         self.assertIn("Closed-endpoint minimum upper bound", weather.render_report(result, rows))
 
+    def test_rounded_interval_endpoint_uses_the_calibration_score_comparison(self) -> None:
+        first = date(2024, 1, 1)
+        days = tuple(first + timedelta(days=i) for i in range(10))
+        plan = weather.SeasonPlan(
+            station_id=1, fit_start=days[0], fit_end=days[0],
+            calibration_start=days[1], calibration_end=days[4],
+            audit_start=days[5], audit_end=days[9], calendar_anchor_year=2024,
+            harmonics=0, nominal_coverage=Fraction(4, 5), windows=(2,),
+            display_cutoff=Fraction(1, 20),
+        )
+        values = ["3.2"] + ["-5"] * 9
+        snapshot = weather.canonical_snapshot(dict(zip(days, ((value, "") for value in values))), days)
+        result, rows = weather.replay(plan, snapshot, sha256(snapshot).hexdigest())
+
+        self.assertLess(rows[0].observed, rows[0].lower)
+        self.assertEqual(abs(rows[0].observed - rows[0].forecast), rows[0].cutoff)
+        self.assertEqual([row.miss for row in rows], [0] * 5)
+        self.assertEqual(result["audit"]["threshold_ties_in_audit"], 5)
+        self.assertEqual(result["audit"]["exact_p_value_ranges"]["product"], ["1", "1"])
+        self.assertEqual(result["audit"]["product_cutoff_status"], "none")
+
     def test_nominal_target_converts_to_rank_after_missing_calibration(self) -> None:
         target = Fraction(9, 10)
         self.assertEqual(weather.coverage_rank(39, target), 36)
