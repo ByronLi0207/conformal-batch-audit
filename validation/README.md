@@ -25,11 +25,15 @@ In the exact-size comparison, a pure global shift of 0.10 gives 34.44% count pow
 
 This is a prespecified comparison at one calibration and window design. The largest gain and loss summarize the simulated grid. Their intervals describe pointwise Monte Carlo uncertainty and do not adjust for selecting an extreme cell. [Power and marginal MCSE](power.csv) · [Paired differences, MCSE and intervals](paired.csv) · [Machine-readable summary](study.json)
 
+The confirmation study evaluates both selected cases using fresh random streams and reports simultaneous Monte Carlo intervals for the original burst grid. [Simultaneous uncertainty and independently simulated estimates](r5_power_confirmation.md)
+
 The [cross-design study](r1_study.md) reports ordinary nonrandomized power alongside the equal-size comparisons and adds an exact conditional longest-run baseline. The [cluster study](r2_study.md) calculates ordinary power exactly for the original pure contiguous run. It also compares conditional and marginal scan matching at the same marginal size, examines separated clusters under the same miss-count law, and simulates score shifts with a common shift budget across layouts.
 
 The [run and likelihood study](r3_power.md) also matches the run rules by marginal size. It uses a second design with nonlinear score shifts and exact word enumeration to compare the product test with a likelihood rule tailored to one prespecified alternative.
 
 The [total-runs comparison](r4_runs.md) applies the Wald–Wolfowitz lower-tail diagnostic to the same nonlinear score shifts. Both the product and total-runs rules attain the same exact marginal null size under the shared-cutoff law.
+
+The [score-rank scan](r5_rank_scan.md) uses the full ranked audit scores and calibrates overlapping windows by exact permutation enumeration. The comparison with product and count holds marginal null size fixed and gives exact powers for the same shifted score samples.
 
 ## Conditional risk and stationary dependence
 

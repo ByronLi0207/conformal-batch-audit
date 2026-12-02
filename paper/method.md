@@ -67,25 +67,31 @@ Given the observed word, report $p_f=G_f(f(A(K),C_K(S)))$. A discrete CDF at a d
 
 Product ordering adds evidence on a negative log scale. It can reward simultaneous moderate signals. Minimum ordering is driven by the stronger component. Both are calibrated against the same null, with all discreteness retained. An asymptotic chi-square approximation plays no role. Use one joint rule for the operational decision and prespecify it before seeing the batch. This release defaults to the product rule.
 
+### Prespecifying the quantity to monitor
+
+Use count-only inference when the action depends on total coverage or must be monotone as misses accumulate. The count is invariant to reordering within a fixed batch. Its shared-cutoff law still requires a valid exchangeability model for which scores enter calibration and audit. With an already fixed cutoff, use the conditional scan to test placement when the ordered audit positions are exchangeable conditional on the cutoff and count.
+
+Consider product fusion when an excess total and a local run each contribute to the action. Minimum fusion can be an alternative when one especially strong component is the primary signal. For an anticipated intermittent pattern, compare a prespecified chain or another targeted statistic in separate calibration experiments at the same null size. For the interrupted pattern in the declared count-preserving experiment, product power is 67.46% and the marginally calibrated gap-tolerant chain has 82.85% power. Select the rule using the intervention goal and evidence gathered before the audit. [Run and chain comparison](../validation/r3_power.md) · [Rank-sum comparison](../validation/r5_rank_scan.md)
+
 ### Adding a miss can increase the joint p-value
 
 The count tail $A(K)$ decreases as $K$ grows, but $C_K(S)$ is calibrated against a different conditional distribution for each $K$. For example, with misses at positions 1, 2, 3 and 8, adding a miss at 40 leaves the strongest window at positions 1–4. The product p-value increases from 0.04815 to 0.10959. The scan component treats the same local concentration as less unusual against the larger total. This is compatible with exact size for one fixed batch. When each additional miss must reinforce the decision, use the prespecified count-only upper tail, which is monotone in $K$. [Exact examples and component tails](../validation/r1_examples.json)
 
 ### Closed endpoints
 
-For a prediction interval that always covers scores equal to the cutoff, let $B$ be the positions whose scores strictly exceed it and $T$ the audit positions tied with it. Write $p(S)$ for the ordinary product p-value evaluated with misses at the positions in $S$. The randomized audit has misses at $B\cup U$ for some $U\subseteq T$. Every such $U$ is possible. Within the group tied at the cutoff, place the audit rows in $T\setminus U$ before the tied calibration rows and those in $U$ afterwards. This construction works for any location of rank $q$ among the tied calibration rows.
+For a prediction interval that always covers scores equal to the cutoff, let $B$ be the positions whose scores strictly exceed it and $T$ the audit positions tied with it. Write $p_f(S)$ for the ordinary p-value for fusion rule $f$ evaluated with misses at the positions in $S$. The randomized audit has misses at $B\cup U$ for some $U\subseteq T$. Every such $U$ is possible. Within the group tied at the cutoff, place the audit rows in $T\setminus U$ before the tied calibration rows and those in $U$ afterwards. This construction works for any location of rank $q$ among the tied calibration rows.
 
 Taking the maximum over these completions gives the tightest bound that dominates the randomized p-value pointwise over the tie orderings. For every ordering,
 
 $$
-p_{\rm rand}\le
-p_{\rm closed}=\max_{U\subseteq T}p(B\cup U)
-\le G_\times\!\left(A(|B|)\right).
+p_{f,\rm rand}\le
+p_{f,\rm closed}=\max_{U\subseteq T}p_f(B\cup U)
+\le G_f\!\left(A(|B|)\right).
 $$
 
-The last inequality holds because adding misses can only decrease the count tail, the scan p-value is at most one, and $G_\times$ is nondecreasing. Since $p_{\rm rand}$ is super-uniform, either bound yields a conservative p-value under joint exchangeability. The implementation uses the maximum over up to $2^{12}$ completions for at most 12 tied audit rows, then uses the count envelope on the right. This choice uses only the observed number of cutoff ties and both branches dominate the randomized p-value on each draw. With no audit tie the sole completion gives the ordinary product p-value. The count tail $A(|B|)$ is also conservative because the randomized count is at least $|B|$. The Python function `score_closed_batch` and CLI option `--closed` retain the literal strict-exceedance labels.
+For both product and minimum, $f(a,c)\le a$ when $c\le1$. Adding misses can only decrease the count tail and $G_f$ is nondecreasing. Since $p_{f,\rm rand}$ is super-uniform, either bound gives conservative inference under joint exchangeability. The implementation enumerates the attainable completions under its budget, then uses the count envelope on the right for larger tie groups. With no audit tie the sole completion recovers the ordinary p-value. The count tail $A(|B|)$ is also conservative because randomized ties can only add misses. The Python function `score_closed_batch` and CLI option `--closed` return the product bound with literal closed labels. The weather replay applies the same correction to its separate minimum result.
 
-Using the unadjusted joint p-value directly on strict-exceedance bits can exceed the nominal size. With only combined ranks 69 and 70 tied, the exact size is 5.0933% for that shortcut and 4.3475% for the original count envelope, at a nominal 5% level. In the separate clustered example with position 20 tied to the cutoff, both completions flag. Their maximum is approximately $4.43\times10^{-5}$ while the count envelope is 0.37468. [Rank-tie null calculation](../validation/r1_examples.json) · [Exact clustered completions](../validation/r2_closed.json)
+Using the ordinary joint p-value on strict-exceedance bits can exceed the nominal size. With only pooled ranks 69 and 70 tied in the reference design, the exact product rejection probabilities at a nominal 5% are 5.0933% for strict labels with the ordinary p-value, 4.3475% for the historical rule that used the count envelope on split ties, and 4.4965% for the completion maximum. In a separate small minimum-fusion example, the unadjusted strict-label rejection probability is 12.6984%. The completion maximum gives zero rejection probability for that particular score multiset. [Exact pooled-rank calculations](../validation/r5_closed.json) · [Clustered completion example](../validation/r2_closed.json)
 
 ## Size-matched comparisons and fixed thresholds
 
@@ -117,7 +123,7 @@ $$
 =1-\sum_{j=0}^{Bm}h_j\frac{(a)_j(b)_{Bm-j}}{(a+b)_{Bm}},
 $$
 
-where $(x)_j$ is the rising factorial. For i.i.d. continuous scores, the same weights are the beta moments of the shared conditional miss probability. Choose the largest attainable $t$ whose overall risk meets the target. In the reference design, the usual 5% cutoff for each of ten batches gives 30.51% chance of any alarm. The exact cutoff `63827324203277/10241705193689200` gives 4.95% overall. With all scores tied, independently rerandomizing each batch gives 6.06% at this same cutoff. The `score_horizon` API supplies one shared draw for the whole fixed horizon. [Exact cutoff, counterexample and usage](../validation/r3_reuse.md)
+where $(x)_j$ is the rising factorial. For i.i.d. continuous scores, the same weights are the beta moments of the shared conditional miss probability. `calibrate_horizon` selects the largest attainable $t$ whose overall risk meets the target. In the reference design, the usual 5% cutoff for each of ten batches gives 30.51% chance of any alarm. The exact cutoff `63827324203277/10241705193689200` gives 4.95% overall. With all scores tied, independently rerandomizing each batch gives 6.06% at this same cutoff. `score_horizon` supplies one shared draw after all planned batches arrive. This implementation gives complete-horizon decisions, including when the cutoff is tied. [Exact cutoff, counterexample and usage](../validation/r3_reuse.md)
 
 Sorting audit rows by a covariate can destroy exchangeability in the ordered positions. When the covariate equals the score, sorting transforms every miss word into a terminal cluster. The reference design's product alarm probability is then 67.46%, while the count rule remains at 3.67%. [Ordering counterexample and split dependence study](../validation/r4_dependence.md)
 

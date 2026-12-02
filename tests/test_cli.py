@@ -320,6 +320,75 @@ def test_fixed_tie_code_reports_replay_without_size_claim(
     assert "false-alarm guarantee" in text
 
 
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize("rank,alpha,exact,verdict", [
+    (2, "333333331/1000000000", "1/3", "No alert"),
+    (2, "1/3", "1/3", "ALERT"),
+    (1, "666666668/1000000000", "2/3", "ALERT"),
+])
+def test_text_uses_exact_product_value_when_rounding_changes_relation_to_alpha(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    rank: int, alpha: str, exact: str, verdict: str, closed: bool,
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_plan(plan, n_calibration=2, rank=rank, batch_size=1, windows=[1], tie_seed=None, alpha=alpha)
+    write_scores(cal, [1, 2])
+    write_scores(batch, [3])
+    assert run_audit(plan, cal, batch, as_json=False, closed=closed) == 0
+    output = capsys.readouterr().out
+    label = "product upper bound" if closed else "product"
+    assert f"{verdict} at alpha={Fraction(alpha)}" in output
+    assert f"  {label:<22} p = {exact} (exact)" in output
+
+
+def test_scan_p_one_has_no_localized_window(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_plan(plan, windows=[5], tie_seed=None)
+    write_scores(cal, [1, 2, 3, 4])
+    write_scores(batch, [0, 5, 6, 2, 1.5])
+    assert run_audit(plan, cal, batch) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["p_values"]["scan"]["exact"] == "1"
+    assert report["strongest_window"] is None
+    assert run_audit(plan, cal, batch, as_json=False) == 0
+    output = capsys.readouterr().out
+    assert "Strongest descriptive window" not in output
+    assert "scan p-value of 1" in output
+
+
+def test_trusted_plan_fingerprint_detects_changed_alpha_even_with_same_bound_csvs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    write_scores(cal, [1, 2])
+    write_scores(batch, [3])
+    assert main(["plan", "--n-calibration", "2", "--rank", "2", "--batch-size", "1",
+                 "--windows", "1", "--alpha", "1/4", "--calibration", str(cal),
+                 "--batch", str(batch)]) == 0
+    plan.write_text(capsys.readouterr().out, encoding="utf-8")
+    digest = sha256(plan.read_bytes()).hexdigest()
+    args = ["audit", "--plan", str(plan), "--calibration", str(cal), "--batch", str(batch)]
+    assert main(args + ["--json", "--plan-sha256", digest]) == 0
+    original = json.loads(capsys.readouterr().out)
+    assert original["plan_sha256"] == digest
+    assert original["product_alert"] is False
+
+    edited = original["plan"]
+    edited["alpha"] = "1/2"
+    plan.write_text(json.dumps(edited), encoding="utf-8")
+    assert main(args + ["--json"]) == 0
+    changed = json.loads(capsys.readouterr().out)
+    assert changed["plan"]["input_sha256"] == edited["input_sha256"]
+    assert changed["product_alert"] is True
+    with pytest.raises(SystemExit) as error:
+        main(args + ["--plan-sha256", digest])
+    output = capsys.readouterr()
+    assert error.value.code == 2 and output.out == ""
+    assert "plan SHA-256" in output.err
+
+
 def test_fresh_tie_draw_keeps_size_and_exports_replay_code(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

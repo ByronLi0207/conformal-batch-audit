@@ -17,6 +17,13 @@ def main() -> None:
         bracket = page.locator("#audit-chart .window-mark")
         result = page.locator("#result")
         assert bracket.count() == 1
+        details = page.get_by_text("Component and comparison p-values", exact=True)
+        count_p = page.locator("#p-count")
+        assert count_p.is_hidden()
+        details.click()
+        assert count_p.is_visible() and (count_p.get_attribute("title") or "").startswith("Exact fraction ")
+        details.click()
+        assert page.get_by_role("link", name="Exact browser data").get_attribute("href") == "audit-data.js"
         preset.select_option("dispersed")
         assert bracket.count() == 0
         assert "scan p-value of 1" in result.inner_text()
@@ -43,7 +50,7 @@ def main() -> None:
         assert sequence.input_value() == bits
         assert not errors, errors
         browser.close()
-    print("Browser UI: draft, invalid input, successful apply and scan p=1 checks passed.")
+    print("Browser UI: component disclosure, exact data link, draft and scan p=1 checks passed.")
 
 
 if __name__ == "__main__":

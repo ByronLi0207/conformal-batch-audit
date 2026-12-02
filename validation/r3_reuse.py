@@ -3,66 +3,15 @@
 import argparse
 from fractions import Fraction
 import json
-from math import comb
 from pathlib import Path
 
-from conformal_batch_audit import AuditPlan, ExactAudit
-from conformal_batch_audit.core import _beta_binomial_mass
+from conformal_batch_audit import AuditPlan, ExactAudit, calibrate_horizon
+from conformal_batch_audit.horizon import _HorizonNull
 
 
 HERE = Path(__file__).resolve().parent
 LEVEL = Fraction(1, 20)
 HORIZONS = (1, 2, 5, 10)
-
-
-def safe_word_counts(audit: ExactAudit, cutoff: Fraction) -> tuple[int, ...]:
-    """Count words that do not alarm at each fixed miss total."""
-    cdf = audit.joint_tails["product"]
-    counts = []
-    for k, scan_row in enumerate(audit.scan_tails):
-        crossing = max((tail for tail in scan_row.values()
-                        if cdf[audit.count_tails[k] * tail] <= cutoff), default=Fraction(0))
-        nonreject = (1 - crossing) * comb(audit.plan.batch_size, k)
-        assert nonreject.denominator == 1
-        counts.append(nonreject.numerator)
-    return tuple(counts)
-
-
-def beta_integrals(plan: AuditPlan, batches: int) -> tuple[Fraction, ...]:
-    """Return the pooled rank probability per word at each possible miss count."""
-    total = plan.batch_size * batches
-    masses = _beta_binomial_mass(plan.n_calibration, plan.rank, total)
-    return tuple(mass / comb(total, k) for k, mass in enumerate(masses))
-
-
-def shared_risk(nonreject: tuple[int, ...], batches: int,
-                integrals: tuple[Fraction, ...]) -> Fraction:
-    """Weight the no-alarm word counts by their pooled rank probabilities."""
-    if batches < 1 or not nonreject or len(integrals) != 1 + batches * (len(nonreject) - 1):
-        raise ValueError("beta moments must match the batch size and horizon")
-    coefficients = [1]
-    for _ in range(batches):
-        product = [0] * (len(coefficients) + len(nonreject) - 1)
-        for i, left in enumerate(coefficients):
-            for j, right in enumerate(nonreject):
-                product[i + j] += left * right
-        coefficients = product
-    return 1 - sum(c * moment for c, moment in zip(coefficients, integrals))
-
-
-def planned_cutoff(audit: ExactAudit, batches: int, target: Fraction,
-                   integrals: tuple[Fraction, ...]) -> tuple[Fraction, Fraction]:
-    levels = [Fraction(0), *sorted(set(audit.joint_tails["product"].values()))]
-    lower, upper = 0, len(levels)
-    best_risk = Fraction(0)
-    while lower + 1 < upper:
-        middle = (lower + upper) // 2
-        risk = shared_risk(safe_word_counts(audit, levels[middle]), batches, integrals)
-        if risk <= target:
-            lower, best_risk = middle, risk
-        else:
-            upper = middle
-    return levels[lower], best_risk
 
 
 def probability(value: Fraction) -> dict:
@@ -72,14 +21,12 @@ def probability(value: Fraction) -> dict:
 def results() -> dict:
     plan = AuditPlan(39, 36, 40, (4, 7))
     audit = ExactAudit(plan)
-    nonreject = safe_word_counts(audit, LEVEL)
     single = audit.null_size("product", LEVEL)
     rows = []
     for batches in HORIZONS:
-        integrals = beta_integrals(plan, batches)
-        reused = shared_risk(nonreject, batches, integrals)
+        reused = _HorizonNull(audit, batches).size_at(LEVEL)
         fresh = 1 - (1 - single) ** batches
-        cutoff, adjusted = planned_cutoff(audit, batches, LEVEL, integrals)
+        cutoff, adjusted = calibrate_horizon(audit, horizon=batches, alpha=LEVEL)
         assert adjusted <= LEVEL and reused <= fresh
         rows.append({
             "batches": batches,
@@ -93,8 +40,7 @@ def results() -> dict:
     rounded = format(cutoff_data["value"], ".8g")
     horizon = ten_batches["batches"]
     cutoff = Fraction(cutoff_data["exact"])
-    integrals = beta_integrals(plan, horizon)
-    rounded_risk = shared_risk(safe_word_counts(audit, Fraction(rounded)), horizon, integrals)
+    rounded_risk = _HorizonNull(audit, horizon).size_at(Fraction(rounded))
     independent_risk = 1 - (1 - audit.null_size("product", cutoff)) ** horizon
     return {
         "design": {"n_calibration": plan.n_calibration, "rank": plan.rank,
@@ -164,18 +110,19 @@ def render(data: dict) -> str:
         "```python",
         "from fractions import Fraction",
         "",
-        "from conformal_batch_audit import AuditPlan, ExactAudit, score_horizon",
+        "from conformal_batch_audit import AuditPlan, ExactAudit, calibrate_horizon, score_horizon",
         "",
         f"plan = AuditPlan({design['n_calibration']}, {design['rank']}, "
         f"{design['batch_size']}, {tuple(design['windows'])!r})",
         "audit = ExactAudit(plan)",
-        f'cutoff = Fraction("{boundary}")',
+        f'calibration = calibrate_horizon(audit, horizon={HORIZONS[-1]}, alpha=Fraction("{data["nominal_level"]}"))',
         f"scored = score_horizon(calibration_scores, audit_batches, plan, horizon={HORIZONS[-1]})",
-        "alarms = tuple(audit.evaluate(word).p_product <= cutoff for word in scored.misses)",
+        "alarms = tuple(audit.evaluate(word).p_product <= calibration.cutoff for word in scored.misses)",
         "```",
         "",
-        "Provide the complete ordered horizon to the scorer and draw its common tie ordering independently "
-        "of the data. For a replay, use its returned tie code with the same ordered data. Serial "
+        "Compute the threshold before observing scores. Decisions are available after all planned "
+        "batches arrive and the scorer applies one independent tie ordering to the complete horizon. "
+        "For a replay, use its returned tie code with the same ordered data. Serial "
         "dependence, adaptive horizons and changes in the score rule can violate the assumptions. "
         "Prospective deployment would require an advance protocol and subsequently observed outcomes.",
         "",

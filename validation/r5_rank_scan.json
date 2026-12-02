@@ -1,0 +1,85 @@
+{
+  "plan": {
+    "n_calibration": 19,
+    "rank": 18,
+    "batch_size": 8,
+    "windows": [
+      2,
+      3
+    ]
+  },
+  "target_size": "1/20",
+  "root_degree": 3,
+  "layouts": {
+    "contiguous": {
+      "widths": [
+        4
+      ],
+      "gap": 0
+    },
+    "interrupted": {
+      "widths": [
+        2,
+        2
+      ],
+      "gap": 1
+    },
+    "separated": {
+      "widths": [
+        2,
+        2
+      ],
+      "gap": 3
+    },
+    "dispersed": {
+      "widths": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "gap": 1
+    },
+    "global": {
+      "widths": [
+        8
+      ],
+      "gap": 0
+    }
+  },
+  "permutations_enumerated": 40320,
+  "rank_scan_raw_cutoff": "1/56",
+  "rank_scan_boundary_randomization": "7/15",
+  "power": {
+    "null": {
+      "product": "1/20",
+      "count": "1/20",
+      "rank_scan": "1/20"
+    },
+    "contiguous": {
+      "product": "9867671047/56839005300",
+      "count": "55934218051/342681539200",
+      "rank_scan": "731/7800"
+    },
+    "interrupted": {
+      "product": "97325257/568390053",
+      "count": "55934218051/342681539200",
+      "rank_scan": "233/4680"
+    },
+    "separated": {
+      "product": "7767769901/45471204240",
+      "count": "55934218051/342681539200",
+      "rank_scan": "881/23400"
+    },
+    "dispersed": {
+      "product": "20235344853/140744203600",
+      "count": "55934218051/342681539200",
+      "rank_scan": "31/780"
+    },
+    "global": {
+      "product": "944911189/3113515405",
+      "count": "133292381/433184752",
+      "rank_scan": "1/20"
+    }
+  }
+}

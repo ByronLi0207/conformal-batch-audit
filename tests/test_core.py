@@ -222,6 +222,30 @@ def test_exact_audit_plan_cannot_be_replaced_after_tables_are_built():
     assert ExactAudit(replacement).evaluate((1, 1, 1)).p_product == Fraction(1, 35)
 
 
+@pytest.mark.parametrize("windows", [(1,), (2,)])
+def test_exact_audit_null_tables_are_read_only(windows):
+    audit = ExactAudit(AuditPlan(1, 1, 2, windows))
+    word = (1, 0)
+    expected = audit.evaluate(word)
+    joint = audit.joint_tails["product"]
+    with pytest.raises(TypeError):
+        joint[expected.p_count * expected.p_scan] = Fraction(0)
+    with pytest.raises(TypeError):
+        audit.joint_tails["product"] = {}
+    with pytest.raises(TypeError):
+        audit.scan_tails[0][Fraction(1)] = Fraction(0)
+    with pytest.raises(TypeError):
+        audit.local_tails[0][windows[0]] = ()
+    for name in ("joint_tails", "scan_tails", "local_tails", "count_mass", "count_tails", "iid_tails"):
+        with pytest.raises(AttributeError):
+            setattr(audit, name, ())
+
+    # Export callers can edit their own JSON-ready copy.
+    exported = audit.export_tables()
+    exported["joint_tails"]["product"].clear()
+    assert audit.evaluate(word) == expected
+
+
 @pytest.mark.parametrize("batch_size,windows", [(22, (21,)), (1_000, (4, 7, 14))])
 def test_workspace_guard_precedes_inference_table_construction(monkeypatch, batch_size, windows):
     from conformal_batch_audit import core

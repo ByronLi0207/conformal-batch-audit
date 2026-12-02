@@ -228,7 +228,7 @@ def complete_words(bins: Sequence[Optional[int]]) -> Iterable[tuple[int, ...]]:
 
 def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[AuditDay]]:
     from conformal_batch_audit import AuditPlan, ExactAudit
-    from conformal_batch_audit.closed import _MAX_COMPLETION_TIES, _closed_product_bound
+    from conformal_batch_audit.closed import _MAX_COMPLETION_TIES, _closed_fusion_bounds
 
     rows = snapshot_rows(snapshot)
     dates = {part: plan.dates(part) for part in ("fit", "calibration", "audit")}
@@ -264,22 +264,23 @@ def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[A
     tied = [i for i, row in enumerate(day_rows) if row.observed in (row.lower, row.upper)]
     words = list(complete_words(labels))
     completions = [auditor.evaluate(word) for word in words]
+    p_values = {
+        method: [getattr(result, f"p_{method}") for result in completions]
+        for method in ("count", "scan", "product", "min", "iid")
+    }
     if tied:
         # Share the completion budget between missing labels and endpoint ties.
         tie_budget = _MAX_COMPLETION_TIES - labels.count(None)
-        product_values = [_closed_product_bound(auditor, word, tied, max_ties=tie_budget)
-                          for word in words]
-    else:
-        product_values = [result.p_product for result in completions]
+        closed = [_closed_fusion_bounds(auditor, word, tied, methods=("product", "min"), max_ties=tie_budget)
+                  for word in words]
+        p_values.update({method: [result[method] for result in closed] for method in ("product", "min")})
     count_bounds = [min(c.miss_count for c in completions), max(c.miss_count for c in completions)]
-    p_ranges = {}
-    for method in ("count", "scan", "product", "min", "iid"):
-        values = product_values if method == "product" else [getattr(c, f"p_{method}") for c in completions]
-        p_ranges[method] = (min(values), max(values))
+    p_ranges = {method: (min(values), max(values)) for method, values in p_values.items()}
     p_min, p_max = p_ranges["product"]
     cutoffs = "all" if p_max <= alpha else "none" if p_min > alpha else "some"
-    inspect_index = min(range(len(words)), key=product_values.__getitem__)
+    inspect_index = min(range(len(words)), key=p_values["product"].__getitem__)
     inspect_word, inspect_result = words[inspect_index], completions[inspect_index]
+    has_window = inspect_result.p_scan < 1
 
     def window_details(window: tuple[int, int, int]) -> dict:
         first, last, misses = window
@@ -337,11 +338,13 @@ def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[A
             "p_value_ranges": {name: list(map(float, values)) for name, values in p_ranges.items()},
             "exact_p_value_ranges": {name: list(map(str, values)) for name, values in p_ranges.items()},
             "product_cutoff_status": cutoffs,
-            "strongest_window": window_details(inspect_result.window),
+            "strongest_window": window_details(inspect_result.window) if has_window else None,
             "strongest_window_completion": {
-                str(row.day): bit for bit, row in zip(inspect_word, day_rows) if row.miss is None
+                str(row.day): bit for bit, row in zip(inspect_word, day_rows) if has_window and row.miss is None
             },
-            "possible_strongest_windows": [window_details(window) for window in sorted({c.window for c in completions})],
+            "possible_strongest_windows": [
+                window_details(window) for window in sorted({c.window for c in completions if c.p_scan < 1})
+            ],
         },
     }
     if plan.event_source:
@@ -384,7 +387,6 @@ def render_plot(summary: dict, rows: Sequence[AuditDay]) -> str:
 
     audit = summary["audit"]
     window = audit["strongest_window"]
-    start, end = window["start_position"], window["end_position"]
     is_event = "batch_selection" in summary["design"]
     pill = "Strongest exploratory window" if is_event and not audit["unknown_dates"] else "Window in the smallest-p completion"
     eyebrow = "EVENT-SELECTED WEATHER REPLAY" if is_event else "PUBLIC WEATHER REPLAY"
@@ -392,17 +394,24 @@ def render_plot(summary: dict, rows: Sequence[AuditDay]) -> str:
     title = f"A frozen interval during the {event_year} extreme-heat event" if is_event else "A fixed seasonal interval across one audit batch"
     footer = ("Event-selected and chronological. Interpret the p-values descriptively."
               if is_event else "Source observations and licence in weather_data.md. Chronological p-values are descriptive.")
+    desc = "Daily observed maximum temperature, a seasonal baseline, its calibrated interval"
+    desc += ", and the strongest exploratory window." if window else "."
     content = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">',
         f'<title id="title">{title if is_event else "One fixed chronological temperature audit"}</title>',
-        '<desc id="desc">Daily observed maximum temperature, a seasonal baseline, its calibrated interval, and the strongest exploratory window. Daily dependence makes p-values descriptive.</desc>',
+        f'<desc id="desc">{desc} Daily dependence makes p-values descriptive.</desc>',
         '<rect width="1080" height="480" rx="14" fill="#f7f8f4"/>',
         '<g font-family="system-ui, sans-serif" fill="#152f31">',
         f'<text x="52" y="43" font-size="15" font-weight="700" letter-spacing="1.4" fill="#315e61">{eyebrow}</text>',
         f'<text x="52" y="79" font-size="29" font-weight="700">{title}</text>',
         f'<text x="{left}" y="105" font-size="13">Daily maximum temperature (°C)</text>',
-        f'<rect x="{left + (start - 1) * step:.2f}" y="{top}" width="{(end - start + 1) * step:.2f}" height="{bottom - top}" fill="#faebd9"/>',
     ]
+    if window:
+        start, end = window["start_position"], window["end_position"]
+        content.append(
+            f'<rect x="{left + (start - 1) * step:.2f}" y="{top}" '
+            f'width="{(end - start + 1) * step:.2f}" height="{bottom - top}" fill="#faebd9"/>'
+        )
     for tick in range(lo, hi + 1, 5):
         yp = y(tick)
         content.extend((
@@ -432,7 +441,10 @@ def render_plot(summary: dict, rows: Sequence[AuditDay]) -> str:
         '<circle cx="86" cy="427" r="4" fill="#18484c"/><text x="98" y="432" font-size="13">Observed</text>',
         '<rect x="184" y="421" width="19" height="12" rx="2" fill="#afceca"/><text x="213" y="432" font-size="13">Seasonal forecast interval</text>',
         '<circle cx="417" cy="427" r="5" fill="#ab4e27"/><text x="429" y="432" font-size="13">Miss</text>',
-        f'<rect x="498" y="421" width="19" height="12" rx="2" fill="#faebd9" stroke="#d4b18e"/><text x="527" y="432" font-size="13">{pill}</text>',
+    ))
+    if window:
+        content.append(f'<rect x="498" y="421" width="19" height="12" rx="2" fill="#faebd9" stroke="#d4b18e"/><text x="527" y="432" font-size="13">{pill}</text>')
+    content.extend((
         '<circle cx="865" cy="427" r="4" fill="none" stroke="#6f6460"/><text x="877" y="432" font-size="13">Unknown</text>',
         f'<text x="80" y="458" font-size="12" fill="#496667">{footer}</text>',
         '</g></svg>',
@@ -468,28 +480,36 @@ def render_report(summary: dict, rows: Sequence[AuditDay]) -> str:
             f"coverage over all {design['batch_size']} dates lies between {audit['coverage_range_all_dates'][0]:.1%} and {audit['coverage_range_all_dates'][1]:.1%}. "
             f"The product p-value crosses the predeclared {design['display_cutoff']:.0%} display cutoff for {cutoffs} of the compatible completions."
         )
-        window_note = (
-            f"The plot highlights {window['start_date']} through {window['end_date']}, the strongest window in the completion with the smallest product p-value. "
-            f"That completion treats {assignments}. "
-            f"The completions yield {len(audit['possible_strongest_windows'])} distinct strongest-window positions or miss counts. "
-        )
     else:
         decision = "crosses" if cutoffs == "all" else "stays above"
         coverage_note = (
             f"All {design['batch_size']} audit outcomes are observed. "
             f"The calibrated product p-value {decision} the {design['display_cutoff']:.0%} display cutoff."
         )
+    window_note = "The selected completion has a scan p-value of 1. "
+    if window and audit["unknown_dates"]:
+        window_note = (
+            f"The plot highlights {window['start_date']} through {window['end_date']}, the strongest window in the completion with the smallest product p-value. "
+            f"That completion treats {assignments}. "
+            f"The completions yield {len(audit['possible_strongest_windows'])} distinct strongest-window positions or miss counts. "
+        )
+    elif window:
         window_note = f"The plot highlights {window['start_date']} through {window['end_date']}, the strongest exploratory window. "
+    elif not audit["unknown_dates"]:
+        window_note = "The scan p-value is 1. "
+    inspect_scope = "highlighted" if window else "audit"
     recommendation = {
-        "all": "The crossing is insensitive to the missing labels. Inspect the highlighted dates, source flags and signed errors before making an operational decision.",
-        "some": "Resolve the missing source observations before declaring a crossing. Inspect the highlighted dates and any nearby source flags.",
+        "all": f"The crossing is insensitive to the missing labels. Inspect the {inspect_scope} dates, source flags and signed errors before making an operational decision.",
+        "some": f"Resolve the missing source observations before declaring a crossing. Inspect the {inspect_scope} dates and any nearby source flags.",
         "none": "Every compatible completion stays above the display cutoff. Log the missing source days, check the quality flags, and inspect whether the largest signed residuals tend to run in the same direction before the handoff.",
     }[cutoffs]
     if not audit["unknown_dates"] and cutoffs == "all":
         recommendation = (
-            "Compare the highlighted observations with the recorded quality flags and nearby independent records. "
+            f"Compare the {inspect_scope} observations with the recorded quality flags and nearby independent records. "
             "Review the model inputs and the consistently signed residuals before deciding whether an updated forecast is needed."
         )
+    if window:
+        recommendation += " The highlighted window directs inspection and does not establish a change point."
     result_header = "Observed audit and missing-outcome sensitivity" if audit["unknown_dates"] else "Observed audit"
     p_header = ("| Method | Minimum p | Maximum p |", "| --- | ---: | ---: |") if audit["unknown_dates"] else (
         "| Method | p-value |", "| --- | ---: |"
@@ -499,10 +519,13 @@ def render_report(summary: dict, rows: Sequence[AuditDay]) -> str:
         if audit["unknown_dates"] else
         "Each date retains its chronological position for the window scan."
     )
+    plot_alt = "Observed daily temperatures and their seasonal forecast interval"
+    if window:
+        plot_alt = "Observed daily temperatures, their seasonal forecast interval and the highlighted exploratory window"
     text = [
         f"# {title}",
         "",
-        f"![Observed daily temperatures, their seasonal forecast interval and the highlighted exploratory window]({stem}.svg)",
+        f"![{plot_alt}]({stem}.svg)",
         "",
         opening,
         "",
@@ -519,7 +542,7 @@ def render_report(summary: dict, rows: Sequence[AuditDay]) -> str:
         f"Rank {design['rank']} among {design['n_calibration']} values gives a symmetric half-width of {audit['half_width_c']:.3f} °C. "
         f"Closed endpoints count as covered. This replay has {audit['threshold_ties_in_audit']} endpoint observations. "
         "Labels use the interval values before display rounding. "
-        "When endpoint ties occur, the product entry uses a conservative bound over tie completions. "
+        "When endpoint ties occur, the product and minimum entries use conservative upper bounds over tie completions. "
         + outcome_note,
         "",
         "The [weather data provenance](weather_data.md) records sources, attribution, normalization and refresh instructions.",
@@ -536,6 +559,7 @@ def render_report(summary: dict, rows: Sequence[AuditDay]) -> str:
     }
     if audit["threshold_ties_in_audit"]:
         methods["product"] = "Closed-endpoint product upper bound"
+        methods["min"] = "Closed-endpoint minimum upper bound"
     for name, label in methods.items():
         low, high = stats[name]
         p_row = f"| {label} | {low:.6g} |"
@@ -543,17 +567,20 @@ def render_report(summary: dict, rows: Sequence[AuditDay]) -> str:
     text.extend((
         "",
         window_note + f"The [full daily replay]({stem}_replay.csv) retains all labels, source flags and higher precision.",
-        "",
-        "| Audit date | Observed max (°C) | Seasonal forecast (°C) | Interval (°C) | Miss | Source flag |",
-        "| --- | ---: | ---: | --- | --- | --- |",
     ))
-    for row in rows[window["start_position"] - 1:window["end_position"]]:
-        miss = "Unknown" if row.miss is None else "Yes" if row.miss else "No"
-        text.append(
-            f"| {row.day} | {formatted(row.observed, '.1f')} | {row.forecast:.2f} | {row.lower:.2f} to {row.upper:.2f} | {miss} | {row.flag or '—'} |"
-        )
+    if window:
+        text.extend((
+            "",
+            "| Audit date | Observed max (°C) | Seasonal forecast (°C) | Interval (°C) | Miss | Source flag |",
+            "| --- | ---: | ---: | --- | --- | --- |",
+        ))
+        for row in rows[window["start_position"] - 1:window["end_position"]]:
+            miss = "Unknown" if row.miss is None else "Yes" if row.miss else "No"
+            text.append(
+                f"| {row.day} | {formatted(row.observed, '.1f')} | {row.forecast:.2f} | {row.lower:.2f} to {row.upper:.2f} | {miss} | {row.flag or '—'} |"
+            )
     text.extend((
-        "", f"**Follow-up.** {recommendation} The highlighted window directs inspection and does not establish a change point.",
+        "", f"**Follow-up.** {recommendation}",
         "", "## What the p-values mean here", "",
         "Pearson lag-one correlations use only adjacent calendar days with both temperatures observed.",
         "", "| Split | Pairs | Signed residual | Absolute residual |", "| --- | ---: | ---: | ---: |",

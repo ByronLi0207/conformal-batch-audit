@@ -1,8 +1,9 @@
 from fractions import Fraction
 from itertools import combinations, permutations, product
 
-from conformal_batch_audit import AuditPlan, ExactAudit
-from validation.r3_reuse import beta_integrals, planned_cutoff, render, results, safe_word_counts, shared_risk
+from conformal_batch_audit import AuditPlan, ExactAudit, calibrate_horizon
+from conformal_batch_audit.horizon import _HorizonNull
+from validation.r3_reuse import render, results
 
 
 def test_shared_calibration_matches_independent_rank_enumeration():
@@ -20,7 +21,7 @@ def test_shared_calibration_matches_independent_rank_enumeration():
             word = tuple(int(rank > max(calibration)) for rank in observed)
             alarms += decisions[word[:3]] or decisions[word[3:]]
             trials += 1
-    actual = shared_risk(safe_word_counts(audit, cutoff), 2, beta_integrals(plan, 2))
+    actual = _HorizonNull(audit, 2).size_at(cutoff)
     assert actual == Fraction(alarms, trials)
     assert 0 < actual < 1
 
@@ -29,16 +30,15 @@ def test_planned_cutoff_is_largest_feasible_support_level():
     plan = AuditPlan(39, 36, 40, (4, 7))
     audit = ExactAudit(plan)
     target = Fraction(1, 20)
-    ordinary = safe_word_counts(audit, target)
-    single = shared_risk(ordinary, 1, beta_integrals(plan, 1))
+    single = _HorizonNull(audit, 1).size_at(target)
     assert single == audit.null_size("product", target)
     batches = 10
-    moments = beta_integrals(plan, batches)
-    reused = shared_risk(ordinary, batches, moments)
-    cutoff, size = planned_cutoff(audit, batches, target, moments)
+    null = _HorizonNull(audit, batches)
+    reused = null.size_at(target)
+    cutoff, size = calibrate_horizon(audit, horizon=batches, alpha=target)
     next_cutoff = min(p for p in audit.joint_tails["product"].values() if p > cutoff)
     assert target < reused < 1 - (1 - single) ** batches
-    assert size <= target < shared_risk(safe_word_counts(audit, next_cutoff), batches, moments)
+    assert size <= target < null.size_at(next_cutoff)
 
 
 def test_report_preserves_exact_boundary_and_quantifies_independent_ties():

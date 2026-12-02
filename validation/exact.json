@@ -43,11 +43,7 @@
         38
       ],
       "coverage": 0.85,
-      "strongest_window": [
-        1,
-        4,
-        1
-      ],
+      "strongest_window": null,
       "p_values": {
         "count": {
           "exact": "1141625/4504027",

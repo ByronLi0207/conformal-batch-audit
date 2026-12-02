@@ -20,15 +20,15 @@ When all scores tie, independently rerandomizing the cutoff tie within each batc
 ```python
 from fractions import Fraction
 
-from conformal_batch_audit import AuditPlan, ExactAudit, score_horizon
+from conformal_batch_audit import AuditPlan, ExactAudit, calibrate_horizon, score_horizon
 
 plan = AuditPlan(39, 36, 40, (4, 7))
 audit = ExactAudit(plan)
-cutoff = Fraction("63827324203277/10241705193689200")
+calibration = calibrate_horizon(audit, horizon=10, alpha=Fraction("1/20"))
 scored = score_horizon(calibration_scores, audit_batches, plan, horizon=10)
-alarms = tuple(audit.evaluate(word).p_product <= cutoff for word in scored.misses)
+alarms = tuple(audit.evaluate(word).p_product <= calibration.cutoff for word in scored.misses)
 ```
 
-Provide the complete ordered horizon to the scorer and draw its common tie ordering independently of the data. For a replay, use its returned tie code with the same ordered data. Serial dependence, adaptive horizons and changes in the score rule can violate the assumptions. Prospective deployment would require an advance protocol and subsequently observed outcomes.
+Compute the threshold before observing scores. Decisions are available after all planned batches arrive and the scorer applies one independent tie ordering to the complete horizon. For a replay, use its returned tie code with the same ordered data. Serial dependence, adaptive horizons and changes in the score rule can violate the assumptions. Prospective deployment would require an advance protocol and subsequently observed outcomes.
 
 [Exact fractions and design](r3_reuse.json) · [Method derivation](../paper/method.md)

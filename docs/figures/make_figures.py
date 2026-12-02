@@ -68,8 +68,8 @@ def plot_example(results: dict[str, Any]) -> None:
             fontsize=9.2, ha="center", va="center", family=SANS)
     finish(
         fig,
-        note=f"Blue marks a miss. Each batch missed {miss_count} of {batch_size}. The audit cutoff is {float(alpha):.0%}.",
-        source=SOURCE.as_posix(),
+        note=None,
+        source=f"{SOURCE.as_posix()}. Each batch missed {miss_count} of {batch_size}. The audit level is {float(alpha):.0%}.",
         credit=CREDIT,
         path=FIGURE_DIR / "audit-example.png",
     )
@@ -94,14 +94,16 @@ def plot_cover(results: dict[str, Any]) -> None:
     rates = [100 * count, 100 * joint, 100 * naive]
     cutoff = 100 * alpha
     centers = [0.10, 0.62, 1.14]
-    bars = ax.barh(centers, rates, height=0.32,
+    bars = ax.barh(centers, rates, height=0.36,
                    color=[COLORS["neutral"], COLORS["neutral"], COLORS["main"]])
-    label_bars(ax, bars[:1], fmt="{:.2f}%", pad=0.12)
-    label_bars(ax, bars[1:], fmt="{:.2f}%", pad=0.30)
+    for rate, y in zip(rates[:2], centers):
+        ax.text(rate - 0.14, y, f"{rate:.2f}%", color=COLORS["ink"], fontsize=10.5,
+                va="center", ha="right", family=SANS)
+    label_bars(ax, bars[2:], fmt="{:.2f}%", pad=0.30)
     ax.set_yticks(centers, ["Exact count only", "Exact joint audit", "Naive binomial"])
     ax.tick_params(axis="y", labelsize=11.0, colors=COLORS["ink"], pad=10)
     ax.set_xlim(0, 12.7)
-    ax.set_ylim(1.43, -0.41)
+    ax.set_ylim(1.40, -0.40)
     ax.set_xticks([0, 2.5, 5, 7.5, 10], ["0", "2.5", "5", "7.5", "10%"])
     ax.axvline(cutoff, color=COLORS["ink"], linewidth=0.9, linestyle=(0, (4, 3)), zorder=4)
     ax.text(cutoff + 0.13, -0.26, f"Nominal false-alarm level, {alpha:.0%}",
@@ -109,8 +111,8 @@ def plot_cover(results: dict[str, Any]) -> None:
     fig._layout["u"] = 1.20
     finish(
         fig,
-        note="All rates use the same shared-cutoff null and average over calibration and audit draws.",
-        source=SOURCE.as_posix(),
+        note=None,
+        source=f"{SOURCE.as_posix()}. Rates average over calibration and audit draws.",
         credit=CREDIT,
         path=FIGURE_DIR / "cover.png",
     )

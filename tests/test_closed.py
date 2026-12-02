@@ -1,10 +1,12 @@
 from fractions import Fraction
-from itertools import permutations
+from itertools import combinations, permutations
 
 import pytest
 
 from conformal_batch_audit import AuditPlan, ExactAudit, score_batch, score_closed_batch
+from conformal_batch_audit.closed import _closed_fusion_bounds
 from validation.r1_examples import examples
+from validation.r5_closed import _paired_acceptance_count, minimum_comparison, product_comparison
 
 
 @pytest.mark.parametrize("rank", [4, 5])
@@ -75,6 +77,10 @@ def test_many_ties_use_the_count_envelope():
                    if value <= count_p)
     assert result.calibration_method == "count-envelope"
     assert result.p_product_bound == expected < 1
+    bounds = _closed_fusion_bounds(audit, (1, 1) + (0,) * 13, tuple(range(2, 15)),
+                                   methods=("product", "min"))
+    assert bounds["product"] == expected
+    assert bounds["min"] == max(p for value, p in audit.joint_tails["min"].items() if value <= count_p)
 
 
 def test_reviewed_rank_tie_counterexample_and_conservative_size():
@@ -82,6 +88,34 @@ def test_reviewed_rank_tie_counterexample_and_conservative_size():
     assert shown["unsafe_strict_labels_with_randomized_null"]["value"] == pytest.approx(0.0509333876094)
     conservative = Fraction(shown["closed_endpoint_product_bound_size"]["exact"])
     assert conservative <= Fraction(1, 20)
+
+
+def test_marked_word_acceptance_dp_matches_direct_enumeration():
+    size, misses = 8, 2
+    caps = ((2, 1, 1), (3, 1, 2))
+    expected = 0
+    for used in combinations(range(size), misses):
+        strict = [int(i in used) for i in range(size)]
+        for mark in set(range(size)) - set(used):
+            completion = strict.copy()
+            completion[mark] = 1
+            expected += all(
+                sum(strict[start:start + width]) <= lower and
+                sum(completion[start:start + width]) <= upper
+                for width, lower, upper in caps for start in range(size - width + 1)
+            )
+    assert 0 < expected < 168
+    assert _paired_acceptance_count(size, misses, caps) == expected
+
+
+def test_r5_closed_comparisons_reproduce_reviewed_null_rates():
+    product = product_comparison()
+    minimum = minimum_comparison()
+    assert product["split_tie_conditional_both_flag"]["exact"] == "281402/16313115"
+    assert product["old_hybrid_count_envelope_size"]["exact"] == "1795395097737/41297198361650"
+    assert product["completion_maximum_size"]["exact"] == "1856934338313/41297198361650"
+    assert minimum["unsafe_strict_size"]["exact"] == "8/63"
+    assert minimum["completion_maximum_size"]["exact"] == "0"
 
 
 def test_closed_endpoints_reject_unmatched_plan_sizes():

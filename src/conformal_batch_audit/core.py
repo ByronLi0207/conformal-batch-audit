@@ -8,6 +8,7 @@ from itertools import accumulate, chain, repeat
 from math import comb, factorial, isfinite
 from numbers import Integral, Rational, Real
 from secrets import randbelow
+from types import MappingProxyType
 from typing import Iterable, Iterator, Mapping, NamedTuple, Optional, Sequence, Union, overload
 
 
@@ -532,6 +533,7 @@ class ExactAudit:
     on total misses and accounts for overlapping windows. Product and minimum
     combine those two component p-values and are each recalibrated over the
     same discrete joint null. The i.i.d. binomial tail is a comparison.
+    Inspect the null tables through read-only properties.
     """
 
     def __init__(self, plan: AuditPlan):
@@ -541,28 +543,29 @@ class ExactAudit:
         # Given K=k, the full-batch window contains exactly k misses and
         # contributes the constant local tail one. A shorter window wins any tie.
         self._scan_widths = tuple(w for w in widths if w < m)
-        self.count_mass = _beta_binomial_mass(n, q, m)
-        self.count_tails = _upper_sums(self.count_mass)
-        self.iid_tails = _upper_sums(_binomial_mass(n, q, m))
-        self.local_tails: tuple[dict[int, Sequence[Fraction]], ...] = tuple(
-            {w: _WholeBatchTail(m, k) if w == m else _local_tails(m, k, w) for w in widths}
+        self._count_mass = _beta_binomial_mass(n, q, m)
+        self._count_tails = _upper_sums(self._count_mass)
+        self._iid_tails = _upper_sums(_binomial_mass(n, q, m))
+        self._local_tails: tuple[Mapping[int, Sequence[Fraction]], ...] = tuple(
+            MappingProxyType({w: _WholeBatchTail(m, k) if w == m else _local_tails(m, k, w)
+                              for w in widths})
             for k in range(m + 1)
         )
         if not self._scan_widths:
-            self.scan_tails = tuple({_ONE: _ONE} for _ in range(m + 1))
-            count_cdf = {tail: tail for tail in reversed(self.count_tails)}
-            self.joint_tails = {"product": count_cdf, "min": count_cdf.copy()}
+            self._scan_tails = (MappingProxyType({_ONE: _ONE}),) * (m + 1)
+            count_cdf = MappingProxyType({tail: tail for tail in reversed(self._count_tails)})
+            self._joint_tails = MappingProxyType({"product": count_cdf, "min": count_cdf})
             return
 
         conditional = []
         products: dict[Fraction, Fraction] = defaultdict(Fraction)
         minima: dict[Fraction, Fraction] = defaultdict(Fraction)
         caps_cache: dict[tuple[tuple[int, int], ...], tuple[int, ...]] = {}
-        for k, local_row in enumerate(self.local_tails):
+        for k, local_row in enumerate(self._local_tails):
             available = comb(m, k)
             previous = available
             row = {}
-            count_p = self.count_tails[k]
+            count_p = self._count_tails[k]
             for level, signature in _scan_signatures(self._scan_widths, local_row):
                 if signature not in caps_cache:
                     caps_cache[signature] = _capped_counts(m, signature)
@@ -570,7 +573,7 @@ class ExactAudit:
                 if survivors < previous:
                     scan_p = Fraction(available - survivors, available)
                     row[level] = scan_p
-                    mass = self.count_mass[k] * Fraction(previous - survivors, available)
+                    mass = self._count_mass[k] * Fraction(previous - survivors, available)
                     products[count_p * scan_p] += mass
                     minima[min(count_p, scan_p)] += mass
                 previous = survivors
@@ -578,10 +581,12 @@ class ExactAudit:
                     break
             if previous != 0:
                 raise ArithmeticError("scan support did not exhaust the conditional mass")
-            conditional.append(row)
-        self.scan_tails = tuple(conditional)
-        self.joint_tails = {"product": _cdf(products), "min": _cdf(minima)}
-        if any(next(reversed(row.values())) != _ONE for row in self.joint_tails.values()):
+            conditional.append(MappingProxyType(row))
+        self._scan_tails = tuple(conditional)
+        self._joint_tails = MappingProxyType({
+            "product": MappingProxyType(_cdf(products)), "min": MappingProxyType(_cdf(minima)),
+        })
+        if any(next(reversed(row.values())) != _ONE for row in self._joint_tails.values()):
             raise ArithmeticError("joint null mass did not sum to one")
 
     @property
@@ -589,15 +594,39 @@ class ExactAudit:
         """The immutable design used to build this instance's tables."""
         return self._plan
 
+    @property
+    def count_mass(self) -> tuple[Fraction, ...]:
+        return self._count_mass
+
+    @property
+    def count_tails(self) -> tuple[Fraction, ...]:
+        return self._count_tails
+
+    @property
+    def iid_tails(self) -> tuple[Fraction, ...]:
+        return self._iid_tails
+
+    @property
+    def local_tails(self) -> tuple[Mapping[int, Sequence[Fraction]], ...]:
+        return self._local_tails
+
+    @property
+    def scan_tails(self) -> tuple[Mapping[Fraction, Fraction], ...]:
+        return self._scan_tails
+
+    @property
+    def joint_tails(self) -> Mapping[str, Mapping[Fraction, Fraction]]:
+        return self._joint_tails
+
     def _pvalues(self, k: int, raw: Fraction) -> dict[str, Fraction]:
-        count = self.count_tails[k]
-        scan = self.scan_tails[k][raw]
+        count = self._count_tails[k]
+        scan = self._scan_tails[k][raw]
         return {
             "count": count,
             "scan": scan,
-            "product": self.joint_tails["product"][count * scan],
-            "min": self.joint_tails["min"][min(count, scan)],
-            "iid": self.iid_tails[k],
+            "product": self._joint_tails["product"][count * scan],
+            "min": self._joint_tails["min"][min(count, scan)],
+            "iid": self._iid_tails[k],
         }
 
     def evaluate(self, misses: Iterable[int]) -> AuditResult:

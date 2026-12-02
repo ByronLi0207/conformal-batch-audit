@@ -120,13 +120,22 @@
     cursor: pointer;
 }
 
+#component-details {
+    margin-top: 5px;
+    color: var(--muted);
+    font-size: 14px;
+}
+
+#component-details summary {
+    width: fit-content;
+    cursor: pointer;
+}
+
 .component-values {
     display: flex;
     flex-wrap: wrap;
-    gap: 0 20px;
-    margin: 5px 0 0;
-    color: var(--muted);
-    font-size: 14px;
+    gap: 0 18px;
+    margin: 4px 0 0;
     font-variant-numeric: tabular-nums;
 }
 

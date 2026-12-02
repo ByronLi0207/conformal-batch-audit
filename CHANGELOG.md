@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Make null tables read-only, verify archived plan digests, and retain exact decision p-values when decimal display would mislead.
+- Add exact fixed-horizon calibration to the Python API and correct the closed-endpoint minimum diagnostic in the weather replay.
+- Add independent grid confirmation, simultaneous Monte Carlo intervals, and an equal-size rank-sum scan comparison.
+- Omit window descriptions when the scan p-value is one and place secondary browser diagnostics behind a disclosure.
 - Verify optional input fingerprints, reject malformed CSV decimals and preserve very small exact alarm levels.
 - Add pooled tie ordering for a fixed shared-calibration horizon. Use closed endpoints in weather replays and skip redundant whole-batch scan work.
 - Separate dependence transitions and report ordering stress and ordinary power at the original grid extrema.

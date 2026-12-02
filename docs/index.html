@@ -26,7 +26,7 @@
     <p class="byline">ByronLi0207 · version 0.1.0 · <time datetime="2026-12-02">2 December 2026</time></p>
 
     <p>Each example batch covers 34 of 40 predictions (85%). Dispersed misses give a product p-value of 0.375. Six misses in a run give 4.43 × 10<sup>−5</sup>, below the 5% alarm threshold.</p>
-    <p>The audit accounts for a shared cutoff and overlapping windows. The 5% level bounds the false-alarm chance for one prespecified batch, averaging over jointly exchangeable calibration and audit scores.</p>
+    <p>The 5% false-alarm bound averages over calibration and audit draws for one prespecified batch with jointly exchangeable scores in its planned order. A fixed cutoff or sorting by score can change the alarm rate.</p>
 
     <figure class="wide" id="workbench" aria-describedby="batch-caption">
         <div class="controls" role="group" aria-label="Edit the audit batch">
@@ -50,14 +50,17 @@
             <g id="chart-plot"></g>
         </svg>
         <p class="readout" id="result" role="status" aria-live="polite"></p>
-        <dl class="component-values" aria-label="Comparison p-values for the selected batch">
-            <div><dt>Count p</dt><dd id="p-count"></dd></div>
-            <div><dt>Scan p</dt><dd id="p-scan"></dd></div>
-            <div><dt>Minimum p</dt><dd id="p-min"></dd></div>
-            <div><dt>Naive binomial p</dt><dd id="p-iid"></dd></div>
-        </dl>
-        <figcaption id="batch-caption">Figure 1. Blue ticks mark misses and gray dots mark covered predictions. A bracket identifies the strongest window when the scan p-value is below 1. Click a mark on the selected row to toggle a miss. The rank-36 cutoff uses 39 calibration scores, and the scan widths are 4 and 7. Source <code>validation/exact.json</code>. ByronLi0207/conformal-batch-audit.</figcaption>
+        <details id="component-details">
+            <summary>Component and comparison p-values</summary>
+            <dl class="component-values">
+                <div><dt>Count</dt><dd id="p-count"></dd></div>
+                <div><dt>Scan</dt><dd id="p-scan"></dd></div>
+                <div><dt>Minimum</dt><dd id="p-min"></dd></div>
+                <div><dt>Naive binomial</dt><dd id="p-iid"></dd></div>
+            </dl>
+        </details>
         <noscript><p class="readout">Enable JavaScript to calculate the audit.</p></noscript>
+        <figcaption id="batch-caption">Figure 1. Blue ticks mark misses and gray dots mark covered predictions. The bracket shows the strongest window when the scan p-value is below 1. Click a mark on the selected row to toggle a miss. The rank-36 cutoff uses 39 calibration scores and scan widths 4 and 7. <a href="audit-data.js">Exact browser data</a>. ByronLi0207/conformal-batch-audit.</figcaption>
     </figure>
 
     <details id="sequence-input">

@@ -152,7 +152,9 @@ def render(data: dict) -> str:
         "pairs boundary uniforms across scenarios and rules. The ordinary columns apply the nominal "
         f"p-value cutoff. The randomized columns give both rules exactly {nominal:.0%} size under "
         "the independent reference law. Parentheses are Monte Carlo standard errors in percentage "
-        "points. JSON also records paired changes and standard errors against the independent case.",
+        "points. JSON also records paired changes and standard errors against the independent case. "
+        "The all-zero and all-0.6 ordinary rows reuse the original study's innovation stream and "
+        "reproduce its estimates. The split-transition scenarios extend that paired simulation.",
         "",
         "| Calibration | Boundary | Audit | Ordinary product | Ordinary count | Matched product | Matched count |",
         "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",

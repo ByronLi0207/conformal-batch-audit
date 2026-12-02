@@ -117,8 +117,13 @@ def _unique_plan_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return data
 
 
-def _read_frozen_plan(path: Path) -> tuple[AuditPlan, Fraction, Optional[int], Optional[InputDigests]]:
-    data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_plan_object)
+def _read_frozen_plan(
+    path: Path, expected_sha256: Optional[str] = None,
+) -> tuple[AuditPlan, Fraction, Optional[int], Optional[InputDigests]]:
+    content = path.read_bytes()
+    if expected_sha256 is not None and sha256(content).hexdigest() != expected_sha256:
+        raise ValueError(f"{path}: plan SHA-256 does not match the recorded fingerprint")
+    data = json.loads(content.decode("utf-8-sig"), object_pairs_hook=_unique_plan_object)
     required = {"n_calibration", "rank", "batch_size", "windows", "alpha"}
     optional = {"tie_seed", "input_sha256"}
     if not isinstance(data, dict) or not required <= data.keys() <= required | optional:
@@ -231,7 +236,7 @@ def score_report(
         misses = scored.misses
         tie_seed_used = scored.tie_seed
         stat = audit.evaluate(misses)
-        strongest_window = stat.window
+        strongest_window = stat.window if stat.p_scan < 1 else None
         p_values = {
             "count": stat.p_count, "scan": stat.p_scan, "product": stat.p_product,
             "min": stat.p_min, "iid": stat.p_iid,
@@ -253,7 +258,7 @@ def score_report(
         "miss_positions": [i for i, miss in enumerate(misses, 1) if miss],
         "coverage": (plan.batch_size - miss_count) / plan.batch_size,
     }
-    if strongest_window is not None:
+    if not closed:
         report["strongest_window"] = strongest_window
     report.update({
         "p_values": {method: _probability_payload(value) for method, value in p_values.items()},
@@ -270,6 +275,8 @@ def print_report(report: dict) -> None:
     plan = report["plan"]
     print(f"Batch: {report['miss_count']}/{plan['batch_size']} missed "
           f"({report['coverage']:.1%} covered). Cutoff score {report['threshold']}.")
+    if "plan_sha256" in report:
+        print("The plan matches its recorded SHA-256 fingerprint.")
     if "input_sha256" in plan:
         print("Both input files match the frozen SHA-256 fingerprints.")
     verdict = "ALERT" if report["product_alert"] else "No alert"
@@ -281,11 +288,19 @@ def print_report(report: dict) -> None:
     elif closed:
         decision_type = "conservative product upper bound"
     print(f"{verdict} at alpha={plan['alpha']} ({decision_type}).")
+    alpha = parse_alpha(plan["alpha"])
+    decision_method = "product_bound" if closed else "product"
     labels = {"iid": "iid (comparison only)", "product_bound": "product upper bound"}
     for method, result in report["p_values"].items():
         shown = result.get("scientific")
         if shown is None:
             shown = format(result["value"], ".8g")
+        if method == decision_method:
+            rounded = Fraction(Decimal(shown))
+            changed_decision = (rounded <= alpha) != report["product_alert"]
+            changed_equality = (rounded == alpha) != (result["exact"] == plan["alpha"])
+            if changed_decision or changed_equality:
+                shown = f"{result['exact']} (exact)"
         print(f"  {labels.get(method, method):<22} p = {shown}")
     if closed:
         ties = report["tied_audit_count"]
@@ -294,8 +309,11 @@ def print_report(report: dict) -> None:
               f"Calibration: {report['calibration_method']}.")
         print("Scope: one predeclared batch under joint score exchangeability.")
         return
-    start, end, misses = report["strongest_window"]
-    print(f"Strongest descriptive window: rows {start}–{end}, {misses} misses.")
+    if report["strongest_window"] is None:
+        print("A scan p-value of 1 leaves window location uninformative.")
+    else:
+        start, end, misses = report["strongest_window"]
+        print(f"Strongest descriptive window: rows {start}–{end}, {misses} misses.")
     if report["tie_seed_used"] is not None:
         print(f"Tie replay code: {report['tie_seed_used']}")
     if replay:
@@ -319,6 +337,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     design.add_argument("--batch", type=Path, help="bind this exact ordered batch CSV to the plan")
     audit = sub.add_parser("audit", help="evaluate ordered score rows under a saved plan")
     audit.add_argument("--plan", type=Path, required=True)
+    audit.add_argument("--plan-sha256", help="verify a separately recorded SHA-256 of the exact plan bytes")
     audit.add_argument("--calibration", type=Path, required=True)
     audit.add_argument("--batch", type=Path, required=True)
     audit.add_argument("--closed", action="store_true",
@@ -347,7 +366,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps(plan_payload(plan, alpha, tie_seed, digests), indent=2))
             return 0
 
-        plan, alpha, tie_seed, digests = _read_frozen_plan(args.plan)
+        expected_sha256 = None
+        if args.plan_sha256 is not None:
+            expected_sha256 = args.plan_sha256.lower()
+            if not _SHA256.fullmatch(expected_sha256):
+                raise ValueError("plan SHA-256 must be a 64-digit hexadecimal fingerprint")
+        plan, alpha, tie_seed, digests = _read_frozen_plan(args.plan, expected_sha256)
         if digests is None:
             calibration, batch = read_scores(args.calibration), read_scores(args.batch)
         else:
@@ -356,6 +380,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         report = score_report(
             plan, alpha, tie_seed, calibration, batch, closed=args.closed, input_sha256=digests,
         )
+        if expected_sha256 is not None:
+            report["plan_sha256"] = expected_sha256
         if args.json:
             print(json.dumps(report, indent=2, allow_nan=False))
         else:

@@ -31,26 +31,37 @@ class ClosedAuditResult(NamedTuple):
         return "count-envelope"
 
 
-def _closed_product_bound(
+def _closed_fusion_bounds(
     audit: ExactAudit, misses: Sequence[int], tied_positions: Sequence[int],
-    *, max_ties: int = _MAX_COMPLETION_TIES,
-) -> Fraction:
+    *, methods: Sequence[str], max_ties: int = _MAX_COMPLETION_TIES,
+) -> dict[str, Fraction]:
+    """Bound calibrated fusions over all feasible assignments of the cutoff ties."""
     if not tied_positions:
-        return audit.evaluate(misses).p_product
+        result = audit.evaluate(misses)
+        return {method: getattr(result, f"p_{method}") for method in methods}
     if len(tied_positions) <= max_ties:
         completion = list(misses)
-        product_bound = Fraction(0)
+        bounds = dict.fromkeys(methods, Fraction(0))
         for tie_misses in product((0, 1), repeat=len(tied_positions)):
             for position, miss in zip(tied_positions, tie_misses):
                 completion[position] = miss
-            product_bound = max(product_bound, audit.evaluate(completion).p_product)
-            if product_bound == 1:
+            result = audit.evaluate(completion)
+            for method in methods:
+                bounds[method] = max(bounds[method], getattr(result, f"p_{method}"))
+            if all(bound == 1 for bound in bounds.values()):
                 break
-        return product_bound
-    product_cdf = audit.joint_tails["product"]
-    levels = tuple(product_cdf)
-    at = bisect_right(levels, audit.count_tails[sum(misses)])
-    return product_cdf[levels[at - 1]] if at else Fraction(0)
+        return bounds
+
+    # Both AC and min(A, C) are at most A. The strict count gives the
+    # largest possible A because turning ties into misses increases K.
+    count_tail = audit.count_tails[sum(misses)]
+    bounds = {}
+    for method in methods:
+        cdf = audit.joint_tails[method]
+        levels = tuple(cdf)
+        at = bisect_right(levels, count_tail)
+        bounds[method] = cdf[levels[at - 1]] if at else Fraction(0)
+    return bounds
 
 
 def score_closed_batch(
@@ -80,5 +91,5 @@ def score_closed_batch(
     misses = tuple(int(score > cutoff_key) for score in observed)
     tied_positions = [i for i, score in enumerate(observed) if score == cutoff_key]
     count_p = audit.count_tails[sum(misses)]
-    product_bound = _closed_product_bound(audit, misses, tied_positions)
+    product_bound = _closed_fusion_bounds(audit, misses, tied_positions, methods=("product",))["product"]
     return ClosedAuditResult(misses, cutoff, len(tied_positions), count_p, product_bound)

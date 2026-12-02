@@ -17,6 +17,9 @@ all: sync
 	$(RUN) python -B validation/r3_reuse.py
 	$(RUN) python -B -m validation.r4_dependence
 	$(RUN) python -B -m validation.r4_runs
+	$(RUN) python -B -m validation.r5_closed
+	$(RUN) python -B -m validation.r5_power_confirmation
+	$(RUN) python -B -m validation.r5_rank_scan
 	$(RUN) python -B validation/weather.py
 	$(RUN) python -B validation/browser.py
 	$(RUN) python -B validation/benchmark.py --output-dir _build
@@ -34,6 +37,9 @@ test: sync
 	$(RUN) python -B validation/r3_reuse.py --check
 	$(RUN) python -B -m validation.r4_dependence --check
 	$(RUN) python -B -m validation.r4_runs --check
+	$(RUN) python -B -m validation.r5_closed --check
+	$(RUN) python -B -m validation.r5_power_confirmation --check
+	$(RUN) python -B -m validation.r5_rank_scan --check
 
 browser-ui:
 	$(RUN) --with playwright==1.55.0 python -B validation/browser_ui.py
