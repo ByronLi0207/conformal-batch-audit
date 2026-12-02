@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from fractions import Fraction
+from heapq import heappop, heappush
 from itertools import accumulate
 from math import comb, factorial, isfinite
 from numbers import Integral, Rational, Real
@@ -176,6 +177,46 @@ def _local_tails(m: int, k: int, width: int) -> tuple[Fraction, ...]:
         for j in range(width + 1)
     )
     return _upper_sums(mass)
+
+
+def _maxima_are_attainable(
+    m: int, k: int, widths: tuple[int, ...], maxima: tuple[int, ...]
+) -> bool:
+    """Test joint realizability using shortest paths on prefix counts.
+
+    For any binary word, its complete maximum-count function F(i) increases
+    by zero or one and is subadditive. Thus F(i) itself gives prefix counts
+    for a word whose width-w maxima F(w) are all attained at its prefixes.
+    Subadditivity ensures no other window of this word exceeds its prefix.
+
+    It suffices to find prefix counts P with P[0] = 0, P[m] = k and
+    P[w] equal to the given maximum at width w, subject to window caps
+    and binary increments. The difference constraints for the upper bounds
+    have nonnegative integer edge weights. Distances from zero give the
+    greatest feasible prefix counts for those upper bounds. Each prescribed
+    prefix already has its upper bound, so a smaller distance rules it out.
+    """
+    required = dict(zip(widths, maxima))
+    required[m] = k
+    # Each edge pos -> pos + step enforces P[pos + step] <= P[pos] + weight.
+    # The step m applies only at zero and caps the total at k.
+    steps = ((-1, 0), (1, 1), (m, k)) + tuple(zip(widths, maxima))
+    # Unit forward edges ensure all distances are at most m.
+    distances = [0] + [m + 1] * m
+    pending = [(0, 0)]
+    while pending:
+        distance, position = heappop(pending)
+        if distance != distances[position]:
+            continue
+        if distance < required.get(position, 0):
+            return False
+        for step, weight in steps:
+            target = position + step
+            upper = distance + weight
+            if 0 <= target <= m and upper < distances[target]:
+                distances[target] = upper
+                heappush(pending, (upper, target))
+    return True
 
 
 def _implied_cap(width: int, shorter_or_longer: int, cap: int) -> int:
@@ -414,7 +455,12 @@ class ExactAudit:
                            p["scan"], p["product"], p["min"], p["iid"])
 
     def pvalues_for_maxima(self, miss_count: int, maxima: Sequence[int]) -> dict[str, Fraction]:
-        """Evaluate from precomputed per-width maximum counts in canonical window order."""
+        """Evaluate jointly attainable maximum counts in canonical window order.
+
+        Raises ValueError if no binary batch has the specified total and all
+        the given per-width maxima, even if its raw scan tail occurs for some
+        other feasible profile.
+        """
         k = _integer(miss_count, "miss count")
         m = self.plan.batch_size
         widths = self.plan.windows
@@ -426,9 +472,13 @@ class ExactAudit:
         for w, value in zip(widths, counts):
             if not max(0, k - (m - w)) <= value <= min(w, k):
                 raise ValueError("window maximum is inconsistent with batch miss count")
-        raw = min(self.local_tails[k][w][value] for w, value in zip(widths, counts))
-        if raw not in self.scan_tails[k]:
-            raise ValueError("window maxima do not give an attainable scan score")
+        if not _maxima_are_attainable(m, k, widths, counts):
+            raise ValueError("window maxima are not jointly attainable for this batch miss count")
+        return self._pvalues_for_attainable_maxima(k, counts)
+
+    def _pvalues_for_attainable_maxima(self, k: int, maxima: Sequence[int]) -> dict[str, Fraction]:
+        """Fast lookup when maxima were obtained from an actual binary word."""
+        raw = min(self.local_tails[k][w][value] for w, value in zip(self.plan.windows, maxima))
         return self._pvalues(k, raw)
 
     def null_size(self, method: str = "product", alpha: Probability = Fraction(1, 20)) -> Fraction:

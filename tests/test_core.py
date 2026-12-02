@@ -134,6 +134,44 @@ def test_binary_batch_and_null_controls_are_validated():
         audit.boundary("iid", Fraction(1, 20))
 
 
+def test_maxima_reject_review_profile_with_attainable_scan_score():
+    audit = ExactAudit(AuditPlan(39, 36, 40, (4, 7)))
+    # A full-width block containing six misses cannot have zero misses in
+    # every four-position window even though the raw scan tail is attainable.
+    with pytest.raises(ValueError, match="jointly attainable"):
+        audit.pvalues_for_maxima(6, (0, 6))
+
+
+def test_maxima_reject_incompatibility_beyond_pairwise_checks():
+    audit = ExactAudit(AuditPlan(5, 4, 8, (2, 5, 7)))
+    # Each pair is independently possible at total four, but no single word
+    # attains all three of these maxima. The legacy scan lookup accepted it.
+    with pytest.raises(ValueError, match="jointly attainable"):
+        audit.pvalues_for_maxima(4, (1, 2, 4))
+
+
+@pytest.mark.parametrize("widths", [(2,), (2, 3, 5), (1, 3, 4, 6)])
+def test_maxima_validation_matches_exhaustive_binary_words(widths):
+    m = 6
+    audit = ExactAudit(AuditPlan(5, 4, m, widths))
+    expected = {}
+    for word in product((0, 1), repeat=m):
+        maxima = tuple(max(sum(word[i:i + w]) for i in range(m - w + 1)) for w in widths)
+        result = audit.evaluate(word)
+        expected[sum(word), maxima] = {
+            key: getattr(result, "p_" + key) for key in ("count", "scan", "product", "min", "iid")
+        }
+
+    for k in range(m + 1):
+        limits = [range(max(0, k - (m - w)), min(w, k) + 1) for w in widths]
+        for maxima in product(*limits):
+            if (k, maxima) in expected:
+                assert audit.pvalues_for_maxima(k, maxima) == expected[k, maxima]
+            else:
+                with pytest.raises(ValueError):
+                    audit.pvalues_for_maxima(k, maxima)
+
+
 def test_scores_threshold_rank_and_exact_input_precision():
     v = 2 ** 54
     scored = score_batch([v, v + 1, v + 3], [v + 2, v], 2)

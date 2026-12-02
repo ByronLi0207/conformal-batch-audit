@@ -17,7 +17,7 @@
         <a class="name" href="#title">Conformal Batch Audit</a>
         <a href="#method">Method</a>
         <a href="#validation">Validation</a>
-        <a href="#reproduce">Reproduce</a>
+        <a href="#reproduce">Install and run</a>
         <a href="#references">References</a>
     </div>
 </nav>
@@ -44,34 +44,34 @@
             <label class="miss-control" for="miss"><input type="checkbox" id="miss"> Miss</label>
             <button type="button" id="reset">Clear misses</button>
         </div>
-        <details id="sequence-input">
-            <summary>Paste a sequence</summary>
-            <form id="paste-form" novalidate>
-                <label for="sequence">Enter 40 binary values (0 for covered, 1 for missed). Spaces and commas are optional.</label>
-                <textarea id="sequence" rows="2" spellcheck="false" aria-describedby="paste-error"></textarea>
-                <p id="paste-error" role="alert" hidden></p>
-                <button type="submit">Apply sequence</button>
-            </form>
-        </details>
-        <svg id="audit-chart" width="100%" height="226" role="img" aria-labelledby="chart-title chart-description">
-            <title id="chart-title">Miss locations in two reference batches and the editable batch</title>
+        <svg id="audit-chart" width="100%" height="170" role="img" aria-labelledby="chart-title chart-description">
+            <title id="chart-title">Miss locations and product p-values for the reference and editable batches</title>
             <desc id="chart-description">Small gray dots denote covered predictions and blue ticks mark misses.</desc>
             <g id="chart-plot"></g>
         </svg>
         <p class="readout" id="result" role="status" aria-live="polite"></p>
-        <figcaption id="batch-caption">Figure 1. Blue ticks mark misses, gray dots mark covered predictions, and the bracket locates the strongest window in the current batch. Click a position in that row to toggle it. The prespecified cutoff has 90.0% marginal coverage. Source data are in <code>validation/exact.json</code>. ByronLi0207/conformal-batch-audit.</figcaption>
+        <figcaption id="batch-caption">Figure 1. Blue ticks mark misses and gray dots mark covered predictions. Click the bold row to edit it. Its bracket marks the strongest window. The cutoff has 90.0% marginal coverage under the null. Source <code>validation/exact.json</code>. ByronLi0207/conformal-batch-audit.</figcaption>
         <noscript><p class="readout">Enable JavaScript to calculate the audit.</p></noscript>
     </figure>
 
     <table class="result-table">
-        <caption>Exact p-values for the current batch, rounded for display.</caption>
+        <caption>Other p-values for the editable batch, rounded for display.</caption>
         <thead>
-            <tr><th scope="col">Product</th><th scope="col">Minimum</th><th scope="col">Count</th><th scope="col">Scan</th><th scope="col">Naive binomial</th></tr>
+            <tr><th scope="col">Minimum</th><th scope="col">Count</th><th scope="col">Scan</th><th scope="col">Naive binomial</th></tr>
         </thead>
         <tbody>
-            <tr><td id="p-product"></td><td id="p-min"></td><td id="p-count"></td><td id="p-scan"></td><td id="p-iid"></td></tr>
+            <tr><td id="p-min"></td><td id="p-count"></td><td id="p-scan"></td><td id="p-iid"></td></tr>
         </tbody>
     </table>
+    <details id="sequence-input">
+        <summary>Paste a sequence</summary>
+        <form id="paste-form" novalidate>
+            <label for="sequence">Enter 40 binary values (0 for covered, 1 for missed). Spaces and commas are optional.</label>
+            <textarea id="sequence" rows="2" spellcheck="false" aria-describedby="paste-error"></textarea>
+            <p id="paste-error" role="alert" hidden></p>
+            <button type="submit">Apply sequence</button>
+        </form>
+    </details>
 
     <h2 id="method">Method</h2>
     <h3>Count under a shared cutoff</h3>
@@ -143,8 +143,9 @@
 
     <h2 id="limitations">Limitations of the audit</h2>
     <p>The joint guarantee applies to one prespecified batch under joint exchangeability, averaging over calibration and audit draws and tie breaking. With a fixed cutoff, the scan alone can test placement when audit positions are exchangeable conditional on the count. Repeated looks, model updates, adaptive windows and serial dependence require a separate analysis. The displayed window is descriptive.</p>
+    <p>An additional miss can increase the product p-value because the conditional scan uses a different total. The count-only p-value decreases as misses are added. For intervals that always cover cutoff ties, use the conservative closed-endpoint audit in the Python package.</p>
 
-    <h2 id="reproduce">Reproduce the audit</h2>
+    <h2 id="reproduce">Installation and reproduction</h2>
     <p>From the repository root, run the example on the bundled scores. Run <code>make all</code> to regenerate the validation outputs and browser tables.</p>
     <pre><code>uv sync --locked
 uv run --locked conformal-batch-audit audit --plan examples/plan.json \

@@ -98,22 +98,24 @@ def plot_cover(results: dict[str, Any]) -> None:
     )
     rates = [100 * joint, 100 * naive]
     cutoff = 100 * alpha
-    bars = ax.barh([0, 1], rates, height=0.34, color=[COLORS["neutral"], COLORS["main"]])
+    centers = [0.14, 0.86]
+    bars = ax.barh(centers, rates, height=0.42, color=[COLORS["neutral"], COLORS["main"]])
     label_bars(ax, bars, fmt="{:.2f}%", pad=0.30)
-    ax.set_yticks([0, 1], ["Exact joint audit", "Naive binomial"])
+    ax.set_yticks(centers, ["Exact joint audit", "Naive binomial"])
     ax.tick_params(axis="y", labelsize=11.0, colors=COLORS["ink"], pad=10)
     ax.set_xlim(0, 12.7)
     ax.set_ylim(1.63, -0.63)
     ax.set_xticks([0, 2.5, 5, 7.5, 10], ["0", "2.5", "5", "7.5", "10%"])
     ax.axvline(cutoff, color=COLORS["ink"], linewidth=0.9, linestyle=(0, (4, 3)), zorder=4)
-    ax.text(cutoff + 0.13, -0.45, f"Nominal cutoff, {alpha:.0%}",
+    ax.text(cutoff + 0.13, -0.45, f"Nominal false-alarm level, {alpha:.0%}",
             color=COLORS["ink"], fontsize=9.5, family=SANS, va="center")
     finish(
         fig,
-        note="Under exchangeability, these probabilities average over both calibration and audit draws.",
+        note="Rates average over calibration and audit draws under exchangeability.",
         source=SOURCE.as_posix(),
         credit=CREDIT,
         path=FIGURE_DIR / "cover.png",
+        note_size=10.0,
     )
 
 

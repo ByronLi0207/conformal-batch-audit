@@ -95,7 +95,7 @@ def style_axes(ax, u=1.0, grid_axis="x"):
     ax.set_facecolor("white")
 
 
-def finish(fig, note, source, credit, path):
+def finish(fig, note, source, credit, path, note_size=8.6):
     """Add the note/source block and the credit line, then save."""
     L = fig._layout
     u = L["u"]
@@ -109,9 +109,9 @@ def finish(fig, note, source, credit, path):
         ax.set_position([pos.x0 + overflow, pos.y0, pos.width - overflow, pos.height])
     y = 0.118
     if note:
-        fig.text(L["left"], y, "Note: " + note, fontsize=8.6 * u, color=COLORS["muted"], family=SANS, va="top")
-        y -= 0.026
-    fig.text(L["left"], y, "Source: " + source, fontsize=8.6 * u, color=COLORS["muted"], family=SANS, va="top")
+        fig.text(L["left"], y, "Note: " + note, fontsize=note_size * u, color=COLORS["muted"], family=SANS, va="top")
+        y -= 0.030 if note_size > 8.6 else 0.026
+    fig.text(L["left"], y, "Source: " + source, fontsize=note_size * u, color=COLORS["muted"], family=SANS, va="top")
     fig.text(L["left"], 0.052, credit, fontsize=8.8 * u, fontweight="bold", color=COLORS["ink"], family=SANS, va="top")
     fig.add_artist(plt.Line2D([L["left"], L["right"]], [0.022, 0.022], color=COLORS["ink"], lw=0.8 * u))
     fig.savefig(path, dpi=fig.dpi, facecolor="white")

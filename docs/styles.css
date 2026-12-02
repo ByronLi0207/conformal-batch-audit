@@ -104,6 +104,11 @@
     font-variant-numeric: tabular-nums;
 }
 
+#audit-chart .flagged-value {
+    fill: var(--data);
+    font-weight: 600;
+}
+
 #audit-chart .position-target {
     cursor: pointer;
 }
@@ -117,11 +122,6 @@
 .result-table td {
     padding: 6px 5px;
     text-align: center;
-}
-
-.result-table .flagged {
-    color: var(--data);
-    font-weight: 600;
 }
 
 .validation-table {

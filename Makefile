@@ -9,6 +9,8 @@ all: sync
 	$(RUN) pytest -q
 	$(RUN) python -B validation/reference.py
 	$(RUN) python -B validation/study.py
+	$(RUN) python -B validation/r1_examples.py
+	$(RUN) python -B validation/r1_study.py
 	$(RUN) python -B validation/weather.py
 	$(RUN) python -B validation/browser.py
 	$(RUN) python -B validation/benchmark.py --output-dir _build
@@ -19,6 +21,7 @@ sync:
 test: sync
 	$(RUN) pytest -q
 	$(RUN) python -B validation/browser.py --check
+	$(RUN) python -B validation/r1_examples.py --check
 
 benchmark: sync
 	$(RUN) python -B validation/benchmark.py --output-dir _build

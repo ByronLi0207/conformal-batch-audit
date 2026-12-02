@@ -23,6 +23,8 @@ Two special alternatives fix the question being asked. A pure global uplift pert
 
 This is a prespecified comparison at one calibration and window design. The largest gain and loss summarize the simulated grid. Their intervals describe pointwise Monte Carlo uncertainty and do not adjust for selecting an extreme cell. [Power and marginal MCSE](power.csv) · [Paired differences, MCSE and intervals](paired.csv) · [Machine-readable summary](study.json)
 
+The [cross-design study](r1_study.md) reports ordinary nonrandomized power alongside the equal-size comparisons and adds an exact conditional longest-run baseline. In the original pure contiguous-run replay, the product and scan are nearly tied at their ordinary cutoffs. The matched-size columns answer a different question because each test uses the full nominal size.
+
 ## Conditional risk and stationary dependence
 
 [Conditional risk](conditional.csv) enumerates the rejection fraction at every possible miss total. It then averages those fractions using binomial weights for an already fixed threshold with i.i.d. misses. The same code recovers the nonrandomized marginal size exactly when averaging with the beta-binomial count law. For example, the product rejection rate in this design ranges from **3.14%** at a 10% miss probability to **21.44%** at 20%. This is an exact calculation for the stated conditional model.

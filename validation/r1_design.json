@@ -1,0 +1,28 @@
+{
+  "alpha": "1/20",
+  "replicates_per_design_scenario": 12000,
+  "score_model": "Independent uniform scores with global and/or contiguous local additive shifts at audit time.",
+  "calibration_coverage": "9/10",
+  "designs": [
+    {"id": "reference", "n": 39, "rank": 36, "m": 40, "windows": [4, 7], "seed": 2026120202},
+    {"id": "small_calibration", "n": 19, "rank": 18, "m": 40, "windows": [4, 7], "seed": 2026120203},
+    {"id": "large_calibration", "n": 99, "rank": 90, "m": 40, "windows": [4, 7], "seed": 2026120204},
+    {"id": "long_batch", "n": 39, "rank": 36, "m": 80, "windows": [4, 7], "seed": 2026120205},
+    {"id": "wide_windows", "n": 39, "rank": 36, "m": 40, "windows": [4, 7, 12], "seed": 2026120206}
+  ],
+  "scenarios": [
+    {"id": "null", "background": 0.0, "width": 0, "burst": 0.0, "cluster_probability": 0.0},
+    {"id": "global", "background": 0.10, "width": 0, "burst": 0.0, "cluster_probability": 0.0},
+    {"id": "short_burst", "background": 0.0, "width": 2, "burst": 0.40, "cluster_probability": 0.0},
+    {"id": "short_burst_with_background", "background": 0.10, "width": 2, "burst": 0.40, "cluster_probability": 0.0},
+    {"id": "medium_burst", "background": 0.0, "width": 7, "burst": 0.25, "cluster_probability": 0.0},
+    {"id": "wide_burst", "background": 0.0, "width": 12, "burst": 0.40, "cluster_probability": 0.0},
+    {"id": "half_clustered", "background": 0.0, "width": 0, "burst": 0.0, "cluster_probability": 0.50},
+    {"id": "pure_clustering", "background": 0.0, "width": 0, "burst": 0.0, "cluster_probability": 1.0}
+  ],
+  "reference_replay": {
+    "config": "design.json",
+    "scenario": "count-preserving, mixture probability 1",
+    "purpose": "Reproduce the original trial stream and recover operational rates alongside its matched-size rates."
+  }
+}

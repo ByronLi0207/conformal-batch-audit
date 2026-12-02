@@ -70,7 +70,8 @@ class Decisions:
     def by_features(
         self, k: int, maxima: tuple[int, ...],
     ) -> tuple[tuple[float, ...], tuple[bool, ...]]:
-        values = self.audit.pvalues_for_maxima(k, maxima)
+        # by_pattern derives every maximum from a single realizable word.
+        values = self.audit._pvalues_for_attainable_maxima(k, maxima)
         boundary_chances = []
         for method in METHODS:
             cut, gamma = self.cuts[method][k]

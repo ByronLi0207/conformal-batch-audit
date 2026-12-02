@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Compare CSV scores in exact decimal order and serialize tie replay codes as hexadecimal strings. Label fixed-code reports as descriptive replays.
+- Validate jointly attainable window maxima and add a conservative audit for closed endpoints.
+- Compare operational and exact-size power across designs, including a conditional longest-run comparator.
+- Keep the two reference batches visible and use the selected row for editing. Move sequence pasting below the figure.
+
 ## 0.1.0
 
 - Add an exact finite-batch audit for the count and ordered placement of misses under a shared split-conformal cutoff.

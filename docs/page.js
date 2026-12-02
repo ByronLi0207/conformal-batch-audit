@@ -18,6 +18,7 @@
     ];
     const presets = ["dispersed", "clustered"];
     const referenceRows = presets.map(key => ({
+        key,
         label: key === "dispersed" ? "Dispersed misses" : "Clustered misses",
         bits: data.fixtures[key],
         p: audit.evaluate(data.fixtures[key], data).p_product,
@@ -57,15 +58,20 @@
         if (!width) return;
         chartWidth = width;
         const narrow = width < 620;
-        const geometry = narrow
-            ? { left: 12, right: width - 12, rows: [47, 105, 163], axis: 198, height: 240 }
-            : { left: 132, right: width - 123, rows: [48, 94, 140], axis: 174, height: 216 };
-        const { left, right, rows, axis, height } = geometry;
+        const left = narrow ? 12 : 132;
+        const right = width - (narrow ? 12 : 123);
+        const selected = preset.value;
+        const chartRows = selected === "custom"
+            ? [...referenceRows, { key: "custom", label: "Edited batch", bits, p: evaluation.p_product }]
+            : referenceRows;
+        const rows = chartRows.map((_, i) => (narrow ? 47 : 48) + i * (narrow ? 58 : 46));
+        const axis = rows[rows.length - 1] + (narrow ? 35 : 34);
+        const height = axis + 42;
+        const currentY = rows[chartRows.findIndex(row => row.key === selected)];
         const x = index => left + (index - 1) / (batch_size - 1) * (right - left);
         const [start, end] = evaluation.window;
         const active = Number(position.value);
         const next = document.createDocumentFragment();
-        const current = { label: "Current batch", bits, p: evaluation.p_product };
         chart.setAttribute("viewBox", "0 0 " + width + " " + height);
         chart.setAttribute("height", height);
 
@@ -74,16 +80,22 @@
                 x: width - 1, y: 15, class: "axis-label", "text-anchor": "end",
             }, "Product p-value");
         }
-        for (const [i, row] of [...referenceRows, current].entries()) {
-            const isCurrent = i === rows.length - 1;
+        for (const [i, row] of chartRows.entries()) {
+            const isCurrent = row.key === selected;
             const y = rows[i];
             const textY = narrow ? y - 20 : y + 5;
             svgElement(next, "text", {
                 x: 0, y: textY, class: "row-label" + (isCurrent ? " current-label" : ""),
             }, row.label);
-            svgElement(next, "text", {
+            const valueAttributes = {
                 x: width - 1, y: textY, class: "chart-value", "text-anchor": "end",
-            }, (narrow ? "Product p = " : "") + probability(row.p));
+            };
+            if (isCurrent) {
+                valueAttributes.id = "p-product";
+                valueAttributes.title = "Exact fraction " + row.p;
+                if (evaluation.flag) valueAttributes.class += " flagged-value";
+            }
+            svgElement(next, "text", valueAttributes, (narrow ? "Product p = " : "") + probability(row.p));
             svgElement(next, "line", { x1: left, x2: right, y1: y, y2: y, class: "chart-rule" });
             row.bits.forEach((value, j) => {
                 const point = x(j + 1);
@@ -97,7 +109,6 @@
             });
         }
 
-        const currentY = rows[rows.length - 1];
         if (evaluation.miss_count > 0 && evaluation.miss_count < batch_size) {
             const bracketY = currentY + 14;
             const path = "M " + x(start) + " " + (bracketY - 4) + " v 4 H " + x(end) + " v -4";
@@ -145,13 +156,12 @@
         evaluation = audit.evaluate(bits, data);
         preset.value = presets.find(key => bits.every((bit, i) => bit === data.fixtures[key][i])) || "custom";
         for (const [method] of methods) {
+            if (method === "product") continue;
             const p = evaluation["p_" + method];
             const value = byId("p-" + method);
             value.textContent = probability(p);
             value.title = "Exact fraction " + p;
         }
-        byId("p-product").classList.toggle("flagged", evaluation.flag);
-
         const [start, end, misses] = evaluation.window;
         const coverage = percent(1 - evaluation.miss_count / batch_size, 1);
         const decision = evaluation.flag ? "flags" : "does not flag";
