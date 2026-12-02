@@ -18,13 +18,13 @@
     "batch_size": 40,
     "rank": 35,
     "target_marginal_coverage": 0.9,
-    "attainable_marginal_coverage_under_exchangeability": 0.9210526315789473,
+    "minimum_marginal_coverage_under_exchangeability": 0.9210526315789473,
     "windows": [
       4,
       7
     ],
     "display_cutoff": 0.05,
-    "ties_seed": 20210803,
+    "endpoint_policy": "closed",
     "batch_selection": {
       "type": "retrospective_event_selected",
       "anchor_date": "2021-06-25",

@@ -3,7 +3,7 @@
 from bisect import bisect_right
 from fractions import Fraction
 from itertools import product
-from typing import Iterable, NamedTuple
+from typing import Iterable, NamedTuple, Sequence
 
 from .core import ExactAudit, Score, _checked_scores, _check_plan_score_lengths
 
@@ -29,6 +29,28 @@ class ClosedAuditResult(NamedTuple):
         if self.tied_audit_count <= _MAX_COMPLETION_TIES:
             return "max-completion"
         return "count-envelope"
+
+
+def _closed_product_bound(
+    audit: ExactAudit, misses: Sequence[int], tied_positions: Sequence[int],
+    *, max_ties: int = _MAX_COMPLETION_TIES,
+) -> Fraction:
+    if not tied_positions:
+        return audit.evaluate(misses).p_product
+    if len(tied_positions) <= max_ties:
+        completion = list(misses)
+        product_bound = Fraction(0)
+        for tie_misses in product((0, 1), repeat=len(tied_positions)):
+            for position, miss in zip(tied_positions, tie_misses):
+                completion[position] = miss
+            product_bound = max(product_bound, audit.evaluate(completion).p_product)
+            if product_bound == 1:
+                break
+        return product_bound
+    product_cdf = audit.joint_tails["product"]
+    levels = tuple(product_cdf)
+    at = bisect_right(levels, audit.count_tails[sum(misses)])
+    return product_cdf[levels[at - 1]] if at else Fraction(0)
 
 
 def score_closed_batch(
@@ -57,22 +79,6 @@ def score_closed_batch(
     cutoff, cutoff_key = calibration.cutoff(plan.rank)
     misses = tuple(int(score > cutoff_key) for score in observed)
     tied_positions = [i for i, score in enumerate(observed) if score == cutoff_key]
-    ties = len(tied_positions)
     count_p = audit.count_tails[sum(misses)]
-    if ties == 0:
-        product_bound = audit.evaluate(misses).p_product
-    elif ties <= _MAX_COMPLETION_TIES:
-        completion = list(misses)
-        product_bound = Fraction(0)
-        for tie_misses in product((0, 1), repeat=ties):
-            for position, miss in zip(tied_positions, tie_misses):
-                completion[position] = miss
-            product_bound = max(product_bound, audit.evaluate(completion).p_product)
-            if product_bound == 1:
-                break
-    else:
-        product_cdf = audit.joint_tails["product"]
-        levels = tuple(product_cdf)
-        at = bisect_right(levels, count_p)
-        product_bound = product_cdf[levels[at - 1]] if at else Fraction(0)
-    return ClosedAuditResult(misses, cutoff, ties, count_p, product_bound)
+    product_bound = _closed_product_bound(audit, misses, tied_positions)
+    return ClosedAuditResult(misses, cutoff, len(tied_positions), count_p, product_bound)

@@ -117,7 +117,7 @@ class PairedResults:
 
 def grid(
     design: dict, decide: Decisions,
-) -> tuple[list[dict], list[dict], dict[str, int]]:
+) -> tuple[list[dict], list[dict], dict[str, int], list[dict]]:
     plan = decide.audit.plan
     m, n, q = plan.batch_size, plan.n_calibration, plan.rank
     widths, globals_, bursts = design["burst_widths"], design["global_shifts"], design["burst_shifts"]
@@ -126,6 +126,7 @@ def grid(
         (g, w, b) for g in globals_ for w in widths for b in bursts
     ]
     shift = {key: PairedResults() for key in shift_keys}
+    ordinary = {key: PairedResults() for key in shift_keys if key[1]}
     cluster = {probability: PairedResults() for probability in clusters}
     rng = random.Random(design["seed"])
     reps = design["replicates"]
@@ -138,7 +139,11 @@ def grid(
         extra = {(g, b): bit_pattern(scores, cutoff - g - b) for g in globals_ for b in bursts}
         for (g, w, b), result in shift.items():
             bits = base[g] | (blocks[w] & extra[g, b]) if w else base[g]
-            result.record(decide.by_pattern(bits)[0], u)
+            chances, fixed = decide.by_pattern(bits)
+            result.record(chances, u)
+            if w:
+                # The ordinary indicators are exact zeros or ones.
+                ordinary[g, w, b].record(fixed[:len(METHODS)], 0.5)
 
         null_bits = base[0.0]
         k = popcount(null_bits)
@@ -167,7 +172,26 @@ def grid(
         rows, pairs = item.summaries(summary, reps)
         power.extend(rows)
         difference.extend(pairs)
-    return power, difference, {"additive": len(shift), "count_preserving": len(cluster)}
+    candidates = [row for row in difference if row["baseline"] == "min" and row["burst_width"]]
+    extremes = []
+    for chosen in (max(candidates, key=lambda row: row["difference"]),
+                   min(candidates, key=lambda row: row["difference"])):
+        design_keys = ("scenario", "global_shift", "burst_width", "burst_shift", "cluster_probability")
+        context = {key: chosen[key] for key in design_keys}
+        key = (context["global_shift"], context["burst_width"], context["burst_shift"])
+        rows, deltas = ordinary[key].summaries(context, reps)
+        ordinary_delta = next(row for row in deltas if row["baseline"] == "min")
+        extremes.append({
+            "scenario": context,
+            "matched_product_minus_minimum": {
+                key: chosen[key] for key in ("difference", "mcse", "mc_lower", "mc_upper")
+            },
+            "ordinary_power": {row["method"]: row["rate"] for row in rows if row["method"] in ("product", "min")},
+            "ordinary_product_minus_minimum": {
+                key: ordinary_delta[key] for key in ("difference", "mcse", "mc_lower", "mc_upper")
+            },
+        })
+    return power, difference, {"additive": len(shift), "count_preserving": len(cluster)}, extremes
 
 
 def dependence(design: dict, decide: Decisions) -> list[dict]:
@@ -285,7 +309,7 @@ def main() -> None:
     audit = ExactAudit(plan)
     alpha = Fraction(settings["alpha"])
     decide = Decisions(audit, alpha)
-    power, paired, tally = grid(design, decide)
+    power, paired, tally, extremes = grid(design, decide)
     write_rows("power.csv", power)
     write_rows("paired.csv", paired)
     heatmap(design, paired)
@@ -300,6 +324,7 @@ def main() -> None:
         "matched_exact_size": float(alpha),
         "largest_product_gain_vs_min": max(candidates, key=lambda row: row["difference"]),
         "largest_product_loss_vs_min": min(candidates, key=lambda row: row["difference"]),
+        "ordinary_power_at_matched_burst_extremes": extremes,
         "size_matched_null": [d for d in power if d["scenario"] == "additive" and
                               d["global_shift"] == 0 and d["burst_width"] == 0],
         "nonrandomized_dependence": serial, "conditional_size": risks,

@@ -19,7 +19,7 @@ DESIGNS = tuple(
     (m, windows)
     for m in (40, 200, 1000)
     for windows in ((4, 7), (4, 7, 14))
-)
+) + ((1500, (1,)), (1500, (1500,)), (1500, (1, 1500)))
 REPEATS = 100
 
 

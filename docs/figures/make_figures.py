@@ -66,7 +66,6 @@ def plot_example(results: dict[str, Any]) -> None:
                 ha="center", va="center", family=SANS)
     ax.text((batch_size + 1) / 2, -0.56, "Prediction position", color=COLORS["dek"],
             fontsize=9.2, ha="center", va="center", family=SANS)
-    fig._layout["u"] = 0.86
     finish(
         fig,
         note=f"Blue marks a miss. Each batch missed {miss_count} of {batch_size}. The audit cutoff is {float(alpha):.0%}.",
@@ -107,7 +106,7 @@ def plot_cover(results: dict[str, Any]) -> None:
     ax.axvline(cutoff, color=COLORS["ink"], linewidth=0.9, linestyle=(0, (4, 3)), zorder=4)
     ax.text(cutoff + 0.13, -0.26, f"Nominal false-alarm level, {alpha:.0%}",
             color=COLORS["ink"], fontsize=9.5, family=SANS, va="center")
-    fig._layout["u"] = 1.11
+    fig._layout["u"] = 1.20
     finish(
         fig,
         note="All rates use the same shared-cutoff null and average over calibration and audit draws.",

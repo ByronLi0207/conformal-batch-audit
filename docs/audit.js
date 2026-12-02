@@ -123,12 +123,10 @@
             : leadingRatio * 2 ** (exponent + 1022) * 2 ** -1022;
     }
 
-    function describeWindow(evaluation, batchSize) {
+    function describeWindow(evaluation) {
+        if (evaluation.p_scan === "1") return " and a scan p-value of 1.";
         const [start, end, misses] = evaluation.window;
         const interval = `${start}–${end}`;
-        if (evaluation.miss_count === 0 || evaluation.miss_count === batchSize) {
-            return `, with all windows tied (showing ${interval}).`;
-        }
         const unit = misses === 1 ? "miss" : "misses";
         const width = end - start + 1;
         const positions = width === 1 ? "position" : "positions";

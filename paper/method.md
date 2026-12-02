@@ -108,18 +108,20 @@ The inner probability still comes from uniform placement. Replacing the binomial
 
 ### A fixed horizon with one reused cutoff
 
-Suppose the scores are i.i.d. continuous and $B$ disjoint audit batches of size $m$ reuse the same calibration cutoff. Freeze $B$, the design, and the product p-value cutoff $t$ before observing the data. Write $U$ for the miss probability conditional on the calibration cutoff. Then $U\sim\operatorname{Beta}(a,b)$ with $a=n+1-q$ and $b=q$. The alarm decisions are independent conditional on $U$. If $c_k(t)$ counts non-alarming words with $k$ misses, the conditional no-alarm probability is $Q_t(u)=\sum_k c_k(t)u^k(1-u)^{m-k}$.
+Suppose $B$ disjoint audit batches of size $m$ reuse one calibration cutoff. Freeze $B$, batch boundaries, ordering, and the product p-value cutoff $t$ before observing the data. Assume joint exchangeability of the $n+Bm$ scores in their assigned positions. For the rank argument, imagine ordering each equal-score group by an independent uniform permutation of its pooled members. The resulting pooled ranks are uniform. Only the group tied at the cutoff can affect any miss label, so the scorer draws one pooled permutation for that group. The total miss count $J$ among the $Bm$ audit positions has the beta-binomial law with parameters $Bm$, $a=n+1-q$, and $b=q$. Conditional on $J=j$, its locations are uniform among the $\binom{Bm}{j}$ pooled words.
 
-Write $h_j$ for the coefficient of $z^j$ in $(\sum_k c_k(t)z^k)^B$. The exact chance of at least one alarm is
+Let $c_k(t)$ count non-alarming words with $k$ misses in one batch. The coefficient $h_j$ of $z^j$ in $(\sum_k c_k(t)z^k)^B$ counts all pooled words with $j$ misses and no alarms. The exact chance of at least one alarm is
 
 $$
-1-\mathbb E[Q_t(U)^B]
+1-\sum_{j=0}^{Bm}h_j\frac{\Pr(J=j)}{\binom{Bm}{j}}
 =1-\sum_{j=0}^{Bm}h_j\frac{(a)_j(b)_{Bm-j}}{(a+b)_{Bm}},
 $$
 
-where $(x)_j$ is the rising factorial. The finite support of the product p-value allows selection of the largest attainable cutoff $t$ whose overall risk is at most the prespecified target. In the reference design with ten batches, using the ordinary 5% cutoff in each gives 30.51% chance of any alarm. The planned cutoff approximately $0.0062321$ gives 4.95% overall. These probabilities average over calibration samples and require the stated i.i.d. model and fixed horizon. [Exact cutoff and cohort risks](../validation/r3_reuse.json)
+where $(x)_j$ is the rising factorial. For i.i.d. continuous scores, the same weights are the beta moments of the shared conditional miss probability. Choose the largest attainable $t$ whose overall risk meets the target. In the reference design, the usual 5% cutoff for each of ten batches gives 30.51% chance of any alarm. The exact cutoff `63827324203277/10241705193689200` gives 4.95% overall. With all scores tied, independently rerandomizing each batch gives 6.06% at this same cutoff. The `score_horizon` API supplies one shared draw for the whole fixed horizon. [Exact cutoff, counterexample and usage](../validation/r3_reuse.md)
 
-For a prospective evaluation, freeze the score model, calibration and audit selection, batch ordering, windows, alarm rule, and missing-outcome policy before the first audit outcome arrives. Record all prespecified eligible batches and report their delays and missingness with the decisions. For time-ordered weather, report the observed alarm and coverage summaries as deployment evidence and assess the temporal dependence before attaching a null-size interpretation. The included weather data are retrospective replays.
+Sorting audit rows by a covariate can destroy exchangeability in the ordered positions. When the covariate equals the score, sorting transforms every miss word into a terminal cluster. The reference design's product alarm probability is then 67.46%, while the count rule remains at 3.67%. [Ordering counterexample and split dependence study](../validation/r4_dependence.md)
+
+The included weather data are retrospective replays. A prospective evaluation requires frozen batch and scoring plans, separate sites, and event labels established independently of the alarms. [Prospective protocol draft](../validation/weather_prospective.md)
 
 ## Conventions in context
 

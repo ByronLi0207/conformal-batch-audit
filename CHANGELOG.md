@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Verify optional input fingerprints, reject malformed CSV decimals and preserve very small exact alarm levels.
+- Add pooled tie ordering for a fixed shared-calibration horizon. Use closed endpoints in weather replays and skip redundant whole-batch scan work.
+- Separate dependence transitions and report ordering stress and ordinary power at the original grid extrema.
+- Preserve unapplied browser drafts and highlight windows when the scan yields a p-value below one.
 - Reject multi-digit browser input tokens, preserve exact mixed numeric score ordering, and make fitted audit plans read-only.
 - Check scan workspace before exporting a plan or allocating inference tables. Serialize large exact table keys and values across Python versions.
 - Add exact fixed-horizon false-alarm calculations under shared calibration and matched-size run and likelihood comparisons.

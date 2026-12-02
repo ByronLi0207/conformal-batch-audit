@@ -65,8 +65,8 @@ def reference_cases(audit: ExactAudit) -> list[dict]:
 
 def export() -> dict[Path, str]:
     audit = ExactAudit(DESIGN)
-    data = audit.export_tables()
-    del data["local_tails"]  # The browser independently recomputes the local hypergeometric tails.
+    # The browser independently recomputes the local hypergeometric tails.
+    data = audit.export_tables(include_local_tails=False)
     data["alpha"] = str(ALPHA)
     data["fixtures"] = {label: as_bits(positions) for label, positions in FIXTURES.items()}
     data["null_sizes"] = {method: str(audit.null_size(method, ALPHA)) for method in METHODS}

@@ -18,13 +18,13 @@
     "batch_size": 40,
     "rank": 32,
     "target_marginal_coverage": 0.9,
-    "attainable_marginal_coverage_under_exchangeability": 0.9142857142857143,
+    "minimum_marginal_coverage_under_exchangeability": 0.9142857142857143,
     "windows": [
       4,
       7
     ],
     "display_cutoff": 0.05,
-    "ties_seed": 20240818
+    "endpoint_policy": "closed"
   },
   "provenance": {
     "catalogue": "https://open.canada.ca/data/en/dataset/5f963c2d-d4ed-5a79-8a31-c9c582ca5098",

@@ -4,11 +4,11 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 from heapq import heappop, heappush
-from itertools import accumulate
+from itertools import accumulate, chain, repeat
 from math import comb, factorial, isfinite
 from numbers import Integral, Rational, Real
 from secrets import randbelow
-from typing import Iterable, Mapping, NamedTuple, Optional, Sequence, Union
+from typing import Iterable, Iterator, Mapping, NamedTuple, Optional, Sequence, Union, overload
 
 
 Probability = Union[int, float, Fraction]
@@ -229,6 +229,42 @@ def _local_tails(m: int, k: int, width: int) -> tuple[Fraction, ...]:
     return _upper_sums(mass)
 
 
+@dataclass(frozen=True, eq=False)
+class _WholeBatchTail(Sequence[Fraction]):
+    """A local tail with all probability mass at the batch miss count."""
+
+    size: int
+    k: int
+
+    def __len__(self) -> int:
+        return self.size + 1
+
+    @overload
+    def __getitem__(self, index: int) -> Fraction: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> tuple[Fraction, ...]: ...
+
+    def __getitem__(self, index: Union[int, slice]) -> Union[Fraction, tuple[Fraction, ...]]:
+        indices = range(len(self))[index]
+        if isinstance(indices, range):
+            return tuple(_ONE if i <= self.k else _ZERO for i in indices)
+        return _ONE if indices <= self.k else _ZERO
+
+    def __iter__(self) -> Iterator[Fraction]:
+        return chain(repeat(_ONE, self.k + 1), repeat(_ZERO, self.size - self.k))
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _WholeBatchTail):
+            return self.size == other.size and self.k == other.k
+        if isinstance(other, tuple):
+            return tuple(self) == other
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(tuple(self))
+
+
 def _prefix_upper_bounds(m: int, steps: Sequence[tuple[int, int]]) -> Iterable[tuple[int, int]]:
     """Yield the greatest feasible prefix counts via shortest paths from zero."""
     distances = [0] + [m + 1] * m
@@ -293,9 +329,9 @@ def _cap_signature(
 
 
 def _scan_signatures(
-    widths: tuple[int, ...], local_row: Mapping[int, tuple[Fraction, ...]],
+    widths: tuple[int, ...], local_row: Mapping[int, Sequence[Fraction]],
 ) -> Iterable[tuple[Fraction, tuple[tuple[int, int], ...]]]:
-    levels = sorted({p for tails in local_row.values() for p in tails if p > 0})
+    levels = sorted({p for w in widths for p in local_row[w] if p > 0})
     for level in levels:
         caps = tuple(
             next((j - 1 for j, p in enumerate(local_row[w]) if p <= level), w)
@@ -431,8 +467,9 @@ def preflight_plan(plan: AuditPlan) -> None:
     """Check suffix workspace for a plan before allocating inference tables."""
     if not isinstance(plan, AuditPlan):
         raise TypeError("plan must be an AuditPlan")
-    m, widths = plan.batch_size, plan.windows
-    width = max((w for w in widths if w < m), default=1)
+    m = plan.batch_size
+    widths = tuple(w for w in plan.windows if w < m)
+    width = max(widths, default=1)
     if width == 1:
         return
     # With k equal to the longest proper width, its all-miss window gives
@@ -501,13 +538,22 @@ class ExactAudit:
         preflight_plan(plan)
         self._plan = plan
         n, q, m, widths = plan.n_calibration, plan.rank, plan.batch_size, plan.windows
+        # Given K=k, the full-batch window contains exactly k misses and
+        # contributes the constant local tail one. A shorter window wins any tie.
+        self._scan_widths = tuple(w for w in widths if w < m)
         self.count_mass = _beta_binomial_mass(n, q, m)
         self.count_tails = _upper_sums(self.count_mass)
         self.iid_tails = _upper_sums(_binomial_mass(n, q, m))
-        self.local_tails = tuple(
-            {w: _local_tails(m, k, w) for w in widths}
+        self.local_tails: tuple[dict[int, Sequence[Fraction]], ...] = tuple(
+            {w: _WholeBatchTail(m, k) if w == m else _local_tails(m, k, w) for w in widths}
             for k in range(m + 1)
         )
+        if not self._scan_widths:
+            self.scan_tails = tuple({_ONE: _ONE} for _ in range(m + 1))
+            count_cdf = {tail: tail for tail in reversed(self.count_tails)}
+            self.joint_tails = {"product": count_cdf, "min": count_cdf.copy()}
+            return
+
         conditional = []
         products: dict[Fraction, Fraction] = defaultdict(Fraction)
         minima: dict[Fraction, Fraction] = defaultdict(Fraction)
@@ -517,7 +563,7 @@ class ExactAudit:
             previous = available
             row = {}
             count_p = self.count_tails[k]
-            for level, signature in _scan_signatures(widths, local_row):
+            for level, signature in _scan_signatures(self._scan_widths, local_row):
                 if signature not in caps_cache:
                     caps_cache[signature] = _capped_counts(m, signature)
                 survivors = caps_cache[signature][k]
@@ -565,8 +611,9 @@ class ExactAudit:
         prefix = tuple(accumulate((int(b) for b in bits), initial=0))
         k = prefix[-1]
         row = self.local_tails[k]
-        best = (_ONE, m + 1, m + 1, 0)
-        for width in self.plan.windows:
+        # Any proper-width window has a tail at most one and wins ties.
+        best = (_ONE, m, 0, k)
+        for width in self._scan_widths:
             tails = row[width]
             for start in range(m - width + 1):
                 observed = prefix[start + width] - prefix[start]
@@ -596,13 +643,15 @@ class ExactAudit:
         for w, value in zip(widths, counts):
             if not max(0, k - (m - w)) <= value <= min(w, k):
                 raise ValueError("window maximum is inconsistent with batch miss count")
-        if not _maxima_are_attainable(m, k, widths, counts):
+        scan_widths = self._scan_widths
+        if scan_widths and not _maxima_are_attainable(m, k, scan_widths, counts[:len(scan_widths)]):
             raise ValueError("window maxima are not jointly attainable for this batch miss count")
         return self._pvalues_for_attainable_maxima(k, counts)
 
     def _pvalues_for_attainable_maxima(self, k: int, maxima: Sequence[int]) -> dict[str, Fraction]:
         """Fast lookup when maxima were obtained from an actual binary word."""
-        raw = min(self.local_tails[k][w][value] for w, value in zip(self.plan.windows, maxima))
+        raw = min((self.local_tails[k][w][value] for w, value in zip(self._scan_widths, maxima)),
+                  default=_ONE)
         return self._pvalues(k, raw)
 
     def null_size(self, method: str = "product", alpha: Probability = Fraction(1, 20)) -> Fraction:
@@ -659,12 +708,13 @@ class ExactAudit:
             previous = p
         raise ArithmeticError("null support did not reach one")
 
-    def export_tables(self) -> dict:
+    def export_tables(self, *, include_local_tails: bool = True) -> dict:
         """Return JSON-ready tables with exact rational strings for keys and values.
 
         Ordinary rationals use decimal integers. Large numerators or denominators
         use `0x`-prefixed hexadecimal integers. Parse each component with
         `int(component, 0)` and use denominator one for a string without a slash.
+        Set `include_local_tails=False` to omit the dense local tail table.
         """
         from ._rational import encode_rational
 
@@ -676,14 +726,19 @@ class ExactAudit:
 
         design = asdict(self.plan)
         design["windows"] = list(self.plan.windows)
+        m = self.plan.batch_size
+        local = {}
+        if include_local_tails:
+            local["local_tails"] = [
+                {str(w): ["1"] * (k + 1) + ["0"] * (m - k) if w == m
+                 else [rational(p) for p in tails] for w, tails in row.items()}
+                for k, row in enumerate(self.local_tails)
+            ]
         return {
             "plan": design,
             "count_tails": [rational(p) for p in self.count_tails],
             "iid_tails": [rational(p) for p in self.iid_tails],
-            "local_tails": [
-                {str(w): [rational(p) for p in tails] for w, tails in row.items()}
-                for row in self.local_tails
-            ],
+            **local,
             "scan_tails": [strings(row) for row in self.scan_tails],
             "joint_tails": {name: strings(row) for name, row in self.joint_tails.items()},
         }

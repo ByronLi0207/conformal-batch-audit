@@ -67,6 +67,27 @@ class WeatherTests(unittest.TestCase):
             [(0, 0, 1, 0), (0, 0, 1, 1), (1, 0, 1, 0), (1, 0, 1, 1)],
         )
 
+    def test_cutoff_ties_are_covered_by_the_printed_closed_interval(self) -> None:
+        first = date(2024, 1, 1)
+        days = tuple(first + timedelta(days=i) for i in range(8))
+        plan = weather.SeasonPlan(
+            station_id=1, fit_start=days[0], fit_end=days[0],
+            calibration_start=days[1], calibration_end=days[4],
+            audit_start=days[5], audit_end=days[7], calendar_anchor_year=2024,
+            harmonics=0, nominal_coverage=Fraction(4, 5), windows=(2,),
+            display_cutoff=Fraction(1, 20), tie_seed=23,
+        )
+        values = ["5", "5", "5", "5", "6", "6", "6", "6"]
+        snapshot = weather.canonical_snapshot(dict(zip(days, ((value, "") for value in values))), days)
+        result, rows = weather.replay(plan, snapshot, sha256(snapshot).hexdigest())
+
+        self.assertEqual([(row.lower, row.upper, row.observed) for row in rows], [(4.0, 6.0, 6.0)] * 3)
+        self.assertEqual([row.miss for row in rows], [0, 0, 0])
+        self.assertEqual(result["audit"]["threshold_ties_in_audit"], 3)
+        self.assertEqual(result["audit"]["coverage"], 1.0)
+        self.assertEqual(result["audit"]["exact_p_value_ranges"]["product"], ["1", "1"])
+        self.assertEqual(result["audit"]["product_cutoff_status"], "none")
+
     def test_nominal_target_converts_to_rank_after_missing_calibration(self) -> None:
         target = Fraction(9, 10)
         self.assertEqual(weather.coverage_rank(39, target), 36)

@@ -1,0 +1,26 @@
+{
+  "target_marginal_size": "1/20",
+  "words_enumerated": 16384,
+  "runs_boundary_conditional_p": "1/7",
+  "runs_reject_at_boundary": "106692071/129739974",
+  "product_boundary_p": "60757/1038345",
+  "product_reject_at_boundary": "1415/3276",
+  "power": {
+    "null": {
+      "product": "1/20",
+      "runs": "1/20"
+    },
+    "contiguous": {
+      "product": "763857490257/4040530774280",
+      "runs": "20124100219805611446433/297781950003346503294600"
+    },
+    "interrupted": {
+      "product": "80959429871041/478251915282960",
+      "runs": "2802844783397238478421/57635216129679968379600"
+    },
+    "separated": {
+      "product": "753105909060403/4509232344096480",
+      "runs": "35049054358552907711459/549751292313870467620800"
+    }
+  }
+}

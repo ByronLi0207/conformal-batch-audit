@@ -10,6 +10,5 @@
   "harmonics": 2,
   "nominal_coverage": "0.90",
   "windows": [4, 7],
-  "display_cutoff": "0.05",
-  "tie_seed": 20240818
+  "display_cutoff": "0.05"
 }

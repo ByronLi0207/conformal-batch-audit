@@ -11,6 +11,5 @@
   "nominal_coverage": "0.90",
   "windows": [4, 7],
   "display_cutoff": "0.05",
-  "tie_seed": 20210803,
   "event_source": "https://www2.gov.bc.ca/assets/gov/birth-adoption-death-marriage-and-divorce/deaths/coroners-service/death-review-panel/extreme_heat_death_review_panel_report.pdf#page=3"
 }

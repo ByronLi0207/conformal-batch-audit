@@ -41,7 +41,7 @@ class SeasonPlan:
     nominal_coverage: Fraction
     windows: tuple[int, ...]
     display_cutoff: Fraction
-    tie_seed: int
+    tie_seed: Optional[int] = None  # Legacy plans used a replay seed for cutoff ties.
     event_source: Optional[str] = None
 
     @classmethod
@@ -80,7 +80,6 @@ class AuditDay:
     forecast: float
     cutoff: float
     flag: str
-    miss: Optional[int]
 
     @property
     def lower(self) -> float:
@@ -89,6 +88,12 @@ class AuditDay:
     @property
     def upper(self) -> float:
         return self.forecast + self.cutoff
+
+    @property
+    def miss(self) -> Optional[int]:
+        if self.observed is None:
+            return None
+        return int(self.observed < self.lower or self.observed > self.upper)
 
 
 def canonical_temperature(text: str) -> str:
@@ -222,7 +227,8 @@ def complete_words(bins: Sequence[Optional[int]]) -> Iterable[tuple[int, ...]]:
 
 
 def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[AuditDay]]:
-    from conformal_batch_audit import AuditPlan, ExactAudit, score_batch
+    from conformal_batch_audit import AuditPlan, ExactAudit
+    from conformal_batch_audit.closed import _MAX_COMPLETION_TIES, _closed_product_bound
 
     rows = snapshot_rows(snapshot)
     dates = {part: plan.dates(part) for part in ("fit", "calibration", "audit")}
@@ -242,31 +248,38 @@ def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[A
         name: [(day, value - prediction(day)) for day, value in samples]
         for name, samples in splits.items()
     }
-    scores = {name: [abs(value) for _, value in items] for name, items in residuals.items()}
-    n, m = len(scores["calibration"]), len(dates["audit"])
+    calibration_scores = [abs(value) for _, value in residuals["calibration"]]
+    n, m = len(calibration_scores), len(dates["audit"])
     rank = coverage_rank(n, plan.nominal_coverage)
-    scored = score_batch(scores["calibration"], scores["audit"], rank, tie_seed=plan.tie_seed)
-    auditor = ExactAudit(AuditPlan(n, rank, m, plan.windows))
-    alpha = plan.display_cutoff
     observed = dict(splits["audit"])
-    bits = dict(zip(observed, scored.misses))
-    day_rows = [
-        AuditDay(day, observed.get(day), prediction(day), scored.threshold, rows[day][1], bits.get(day))
-        for day in dates["audit"]
-    ]
     if not observed:
         raise ValueError("The fixed audit period has no observed temperatures")
-    methods = ("count", "scan", "product", "min", "iid")
-    words = list(complete_words([row.miss for row in day_rows]))
+    cutoff = sorted(calibration_scores)[rank - 1]
+    auditor = ExactAudit(AuditPlan(n, rank, m, plan.windows))
+    alpha = plan.display_cutoff
+    day_rows = [AuditDay(day, observed.get(day), prediction(day), cutoff, rows[day][1])
+                for day in dates["audit"]]
+    labels = [row.miss for row in day_rows]
+    misses = labels.count(1)
+    tied = [i for i, row in enumerate(day_rows) if row.observed in (row.lower, row.upper)]
+    words = list(complete_words(labels))
     completions = [auditor.evaluate(word) for word in words]
+    if tied:
+        # Share the completion budget between missing labels and endpoint ties.
+        tie_budget = _MAX_COMPLETION_TIES - labels.count(None)
+        product_values = [_closed_product_bound(auditor, word, tied, max_ties=tie_budget)
+                          for word in words]
+    else:
+        product_values = [result.p_product for result in completions]
     count_bounds = [min(c.miss_count for c in completions), max(c.miss_count for c in completions)]
     p_ranges = {}
-    for method in methods:
-        values = [getattr(c, f"p_{method}") for c in completions]
+    for method in ("count", "scan", "product", "min", "iid"):
+        values = product_values if method == "product" else [getattr(c, f"p_{method}") for c in completions]
         p_ranges[method] = (min(values), max(values))
     p_min, p_max = p_ranges["product"]
     cutoffs = "all" if p_max <= alpha else "none" if p_min > alpha else "some"
-    inspect_word, inspect_result = min(zip(words, completions), key=lambda pair: pair[1].p_product)
+    inspect_index = min(range(len(words)), key=product_values.__getitem__)
+    inspect_word, inspect_result = words[inspect_index], completions[inspect_index]
 
     def window_details(window: tuple[int, int, int]) -> dict:
         first, last, misses = window
@@ -298,10 +311,10 @@ def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[A
             "batch_size": m,
             "rank": rank,
             "target_marginal_coverage": float(plan.nominal_coverage),
-            "attainable_marginal_coverage_under_exchangeability": float(Fraction(rank, n + 1)),
+            "minimum_marginal_coverage_under_exchangeability": float(Fraction(rank, n + 1)),
             "windows": list(plan.windows),
             "display_cutoff": float(alpha),
-            "ties_seed": scored.tie_seed,
+            "endpoint_policy": "closed",
         },
         "provenance": {"catalogue": CATALOGUE, "license": LICENSE, "snapshot_sha256": digest},
         "fit": {
@@ -314,12 +327,12 @@ def replay(plan: SeasonPlan, snapshot: bytes, digest: str) -> tuple[dict, list[A
         "audit": {
             "observed_days": len(observed),
             "unknown_dates": [str(row.day) for row in day_rows if row.miss is None],
-            "miss_count": sum(scored.misses),
-            "coverage": (len(observed) - sum(scored.misses)) / len(observed),
+            "miss_count": misses,
+            "coverage": (len(observed) - misses) / len(observed),
             "miss_count_range": count_bounds,
             "coverage_range_all_dates": [float(Fraction(m - k, m)) for k in reversed(count_bounds)],
-            "half_width_c": round(scored.threshold, 12),
-            "threshold_ties_in_audit": sum(s == scored.threshold for s in scores["audit"]),
+            "half_width_c": round(cutoff, 12),
+            "threshold_ties_in_audit": len(tied),
             "completion_count": len(completions),
             "p_value_ranges": {name: list(map(float, values)) for name, values in p_ranges.items()},
             "exact_p_value_ranges": {name: list(map(str, values)) for name, values in p_ranges.items()},
@@ -504,7 +517,9 @@ def render_report(summary: dict, rows: Sequence[AuditDay]) -> str:
         "The dates and windows stay fixed. Fit and calibration use the available observations. "
         f"The predeclared coverage target $c$ is {design['target_marginal_coverage']:.0%}, with rank $k = \\lceil c(n + 1) \\rceil$ for $n$ available calibration values. "
         f"Rank {design['rank']} among {design['n_calibration']} values gives a symmetric half-width of {audit['half_width_c']:.3f} °C. "
-        f"The fixed tie seed is {design['ties_seed']}. {audit['threshold_ties_in_audit']} observed audit scores tie the cutoff. "
+        f"Closed endpoints count as covered. This replay has {audit['threshold_ties_in_audit']} endpoint observations. "
+        "Labels use the interval values before display rounding. "
+        "When endpoint ties occur, the product entry uses a conservative bound over tie completions. "
         + outcome_note,
         "",
         "The [weather data provenance](weather_data.md) records sources, attribution, normalization and refresh instructions.",
@@ -519,6 +534,8 @@ def render_report(summary: dict, rows: Sequence[AuditDay]) -> str:
     methods = {
         "product": "Calibrated product", "min": "Calibrated minimum", "count": "Count", "scan": "Conditional scan", "iid": "Independent-binomial reference"
     }
+    if audit["threshold_ties_in_audit"]:
+        methods["product"] = "Closed-endpoint product upper bound"
     for name, label in methods.items():
         low, high = stats[name]
         p_row = f"| {label} | {low:.6g} |"

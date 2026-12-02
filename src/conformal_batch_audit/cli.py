@@ -4,10 +4,13 @@ import argparse
 import csv
 from decimal import Context, Decimal, InvalidOperation, MAX_EMAX, MIN_EMIN
 from fractions import Fraction
+from hashlib import sha256
+from io import StringIO
 import json
 import math
 from pathlib import Path
-from typing import Optional, Sequence, Union, cast
+import re
+from typing import Optional, Sequence, TextIO, Union, cast
 
 from . import AuditPlan, ExactAudit, score_batch, score_closed_batch
 from ._rational import encode_rational
@@ -15,39 +18,75 @@ from .core import Score, preflight_plan
 
 
 InputScore = Union[Decimal, Score]
+InputDigests = dict[str, str]
+_ASCII_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_DECIMAL_RATIO = re.compile(r"[+-]?[0-9]+\s*/\s*[0-9]+")
+_HEX_RATIO = re.compile(r"[+-]?0[xX][0-9a-fA-F]+\s*/\s*0[xX][0-9a-fA-F]+")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def parse_alpha(value: str) -> Fraction:
     if not isinstance(value, str):
         raise ValueError("alpha must be a decimal or rational string")
+    literal = value.strip()
     try:
-        alpha = Fraction(value)
-    except (ValueError, ZeroDivisionError) as error:
+        if _HEX_RATIO.fullmatch(literal):
+            numerator, denominator = literal.split("/")
+            alpha = Fraction(int(numerator, 16), int(denominator, 16))
+        elif _DECIMAL_RATIO.fullmatch(literal):
+            numerator, denominator = literal.split("/")
+            alpha = Fraction(int(Decimal(numerator)), int(Decimal(denominator)))
+        elif _ASCII_DECIMAL.fullmatch(literal):
+            alpha = Fraction(Decimal(literal))
+        else:
+            alpha = Fraction(literal)
+    except (InvalidOperation, ValueError, ZeroDivisionError) as error:
         raise ValueError("alpha must be a decimal or rational string") from error
     if not 0 < alpha < 1:
         raise ValueError("alpha must be strictly between zero and one")
     return alpha
 
 
+def _parse_scores(path: Path, file: TextIO) -> list[Decimal]:
+    reader = csv.DictReader(file, strict=True)
+    if not reader.fieldnames or reader.fieldnames.count("score") != 1:
+        raise ValueError(f"{path}: expected exactly one column named score")
+    if len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise ValueError(f"{path}: duplicate CSV headers")
+    scores = []
+    for row in reader:
+        if None in row or None in row.values():
+            raise ValueError(f"{path}: row {reader.line_num} has the wrong number of fields")
+        literal = row["score"].strip(" \t\r\n\f\v")
+        message = f"{path}: row {reader.line_num} must have a finite ASCII decimal score"
+        if not _ASCII_DECIMAL.fullmatch(literal):
+            raise ValueError(message)
+        try:
+            score = Decimal(literal)
+        except InvalidOperation as error:
+            raise ValueError(message) from error
+        if not score.is_finite():
+            raise ValueError(message)
+        scores.append(score)
+    return scores
+
+
 def read_scores(path: Path) -> list[Decimal]:
     with path.open(encoding="utf-8-sig", newline="") as file:
-        reader = csv.DictReader(file, strict=True)
-        if not reader.fieldnames or reader.fieldnames.count("score") != 1:
-            raise ValueError(f"{path}: expected exactly one column named score")
-        if len(set(reader.fieldnames)) != len(reader.fieldnames):
-            raise ValueError(f"{path}: duplicate CSV headers")
-        scores = []
-        for row in reader:
-            if None in row or None in row.values():
-                raise ValueError(f"{path}: row {reader.line_num} has the wrong number of fields")
-            try:
-                score = Decimal(row["score"])
-            except InvalidOperation as error:
-                raise ValueError(f"{path}: row {reader.line_num} must have a finite score") from error
-            if not score.is_finite():
-                raise ValueError(f"{path}: row {reader.line_num} must have a finite score")
-            scores.append(score)
-        return scores
+        return _parse_scores(path, file)
+
+
+def _read_fingerprinted_scores(
+    path: Path, expected: Optional[str] = None,
+) -> tuple[list[Decimal], str]:
+    # Verify and parse the same bytes so a replacement during audit cannot
+    # cause us to score a different file from the one whose digest we checked.
+    content = path.read_bytes()
+    digest = sha256(content).hexdigest()
+    if expected is not None and digest != expected:
+        raise ValueError(f"{path}: SHA-256 does not match the frozen plan")
+    with StringIO(content.decode("utf-8-sig"), newline="") as file:
+        return _parse_scores(path, file), digest
 
 
 def parse_tie_seed(value: object) -> Optional[int]:
@@ -78,29 +117,54 @@ def _unique_plan_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return data
 
 
-def read_plan(path: Path) -> tuple[AuditPlan, Fraction, Optional[int]]:
+def _read_frozen_plan(path: Path) -> tuple[AuditPlan, Fraction, Optional[int], Optional[InputDigests]]:
     data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_plan_object)
     required = {"n_calibration", "rank", "batch_size", "windows", "alpha"}
-    if not isinstance(data, dict) or not required <= data.keys() <= required | {"tie_seed"}:
+    optional = {"tie_seed", "input_sha256"}
+    if not isinstance(data, dict) or not required <= data.keys() <= required | optional:
         raise ValueError("plan must contain n_calibration, rank, batch_size, windows and alpha. "
-                         "tie_seed is optional")
+                         "tie_seed and input_sha256 are optional")
     if not isinstance(data["windows"], list):
         raise ValueError("plan windows must be an array of integers")
     for key in ("n_calibration", "rank", "batch_size"):
         if type(data[key]) is not int:
             raise ValueError(f"plan {key} must be an integer")
+    digests = data.get("input_sha256")
+    if "input_sha256" in data and (
+        not isinstance(digests, dict) or digests.keys() != {"calibration", "batch"} or
+        any(not isinstance(digest, str) or not _SHA256.fullmatch(digest) for digest in digests.values())
+    ):
+        raise ValueError("plan input_sha256 must contain lowercase SHA-256 strings for calibration and batch")
     tie_seed = parse_tie_seed(data.get("tie_seed"))
     plan = AuditPlan(data["n_calibration"], data["rank"], data["batch_size"],
                      tuple(data["windows"]))
-    return plan, parse_alpha(data["alpha"]), tie_seed
+    return plan, parse_alpha(data["alpha"]), tie_seed, digests
 
 
-def plan_payload(plan: AuditPlan, alpha: Fraction, tie_seed: Optional[int]) -> dict:
-    return {
+def read_plan(path: Path) -> tuple[AuditPlan, Fraction, Optional[int]]:
+    plan, alpha, tie_seed, _ = _read_frozen_plan(path)
+    return plan, alpha, tie_seed
+
+
+def plan_payload(
+    plan: AuditPlan, alpha: Fraction, tie_seed: Optional[int], input_sha256: Optional[InputDigests] = None,
+) -> dict:
+    payload = {
         "n_calibration": plan.n_calibration, "rank": plan.rank,
         "batch_size": plan.batch_size, "windows": list(plan.windows),
-        "alpha": str(alpha), "tie_seed": hex(tie_seed) if tie_seed is not None else None,
+        "alpha": encode_rational(alpha)[0], "tie_seed": hex(tie_seed) if tie_seed is not None else None,
     }
+    if input_sha256 is not None:
+        payload["input_sha256"] = input_sha256
+    return payload
+
+
+def _check_input_sizes(plan: AuditPlan, calibration_size: int, batch_size: int) -> None:
+    if calibration_size != plan.n_calibration:
+        raise ValueError(f"calibration size {calibration_size} does not match plan "
+                         f"({plan.n_calibration})")
+    if batch_size != plan.batch_size:
+        raise ValueError(f"batch size {batch_size} does not match plan ({plan.batch_size})")
 
 
 def report_threshold(value: InputScore) -> Union[str, float, int]:
@@ -130,15 +194,11 @@ def _probability_payload(value: Fraction) -> dict:
 def score_report(
     plan: AuditPlan, alpha: Fraction, tie_seed: Optional[int],
     calibration: Sequence[InputScore], batch: Sequence[InputScore],
-    *, closed: bool = False,
+    *, closed: bool = False, input_sha256: Optional[InputDigests] = None,
 ) -> dict:
     if closed and tie_seed is not None:
         raise ValueError("--closed cannot be used with a fixed tie_seed")
-    if len(calibration) != plan.n_calibration:
-        raise ValueError(f"calibration size {len(calibration)} does not match plan "
-                         f"({plan.n_calibration})")
-    if len(batch) != plan.batch_size:
-        raise ValueError(f"batch size {len(batch)} does not match plan ({plan.batch_size})")
+    _check_input_sizes(plan, len(calibration), len(batch))
     distinct = None
     if all(isinstance(score, Decimal) for scores in (calibration, batch) for score in scores):
         # Dense ranks preserve exact decimal equalities without expanding exponents.
@@ -186,7 +246,8 @@ def score_report(
     threshold = raw_threshold if distinct is None else distinct[int(raw_threshold)]
     miss_count = sum(misses)
     report = {
-        "plan": plan_payload(plan, alpha, tie_seed), "threshold": report_threshold(threshold),
+        "plan": plan_payload(plan, alpha, tie_seed, input_sha256),
+        "threshold": report_threshold(threshold),
         "tie_seed_used": hex(tie_seed_used) if tie_seed_used is not None else None,
         "miss_count": miss_count,
         "miss_positions": [i for i, miss in enumerate(misses, 1) if miss],
@@ -209,6 +270,8 @@ def print_report(report: dict) -> None:
     plan = report["plan"]
     print(f"Batch: {report['miss_count']}/{plan['batch_size']} missed "
           f"({report['coverage']:.1%} covered). Cutoff score {report['threshold']}.")
+    if "input_sha256" in plan:
+        print("Both input files match the frozen SHA-256 fingerprints.")
     verdict = "ALERT" if report["product_alert"] else "No alert"
     replay = report.get("tie_mode") == "replay"
     closed = report.get("tie_mode") == "closed"
@@ -252,6 +315,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     design.add_argument("--windows", required=True, help="comma-separated window lengths")
     design.add_argument("--alpha", default="0.05")
     design.add_argument("--tie-seed", help="optional hexadecimal code for replaying tied scores")
+    design.add_argument("--calibration", type=Path, help="bind this exact calibration CSV to the plan")
+    design.add_argument("--batch", type=Path, help="bind this exact ordered batch CSV to the plan")
     audit = sub.add_parser("audit", help="evaluate ordered score rows under a saved plan")
     audit.add_argument("--plan", type=Path, required=True)
     audit.add_argument("--calibration", type=Path, required=True)
@@ -270,14 +335,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             plan = AuditPlan(args.n_calibration, args.rank, args.batch_size, windows)
             tie_seed = parse_tie_seed(args.tie_seed)
             alpha = parse_alpha(args.alpha)
+            if (args.calibration is None) != (args.batch is None):
+                raise ValueError("--calibration and --batch must be supplied together when binding a plan")
             preflight_plan(plan)
-            print(json.dumps(plan_payload(plan, alpha, tie_seed), indent=2))
+            digests = None
+            if args.calibration is not None:
+                calibration, cal_digest = _read_fingerprinted_scores(args.calibration)
+                batch, batch_digest = _read_fingerprinted_scores(args.batch)
+                _check_input_sizes(plan, len(calibration), len(batch))
+                digests = {"calibration": cal_digest, "batch": batch_digest}
+            print(json.dumps(plan_payload(plan, alpha, tie_seed, digests), indent=2))
             return 0
 
-        plan, alpha, tie_seed = read_plan(args.plan)
+        plan, alpha, tie_seed, digests = _read_frozen_plan(args.plan)
+        if digests is None:
+            calibration, batch = read_scores(args.calibration), read_scores(args.batch)
+        else:
+            calibration, _ = _read_fingerprinted_scores(args.calibration, digests["calibration"])
+            batch, _ = _read_fingerprinted_scores(args.batch, digests["batch"])
         report = score_report(
-            plan, alpha, tie_seed, read_scores(args.calibration), read_scores(args.batch),
-            closed=args.closed,
+            plan, alpha, tie_seed, calibration, batch, closed=args.closed, input_sha256=digests,
         )
         if args.json:
             print(json.dumps(report, indent=2, allow_nan=False))

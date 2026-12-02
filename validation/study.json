@@ -35,6 +35,58 @@
     "mc_lower": -0.05415245552651093,
     "mc_upper": -0.04544754447348907
   },
+  "ordinary_power_at_matched_burst_extremes": [
+    {
+      "scenario": {
+        "scenario": "additive",
+        "global_shift": 0.0,
+        "burst_width": 12,
+        "burst_shift": 0.4,
+        "cluster_probability": ""
+      },
+      "matched_product_minus_minimum": {
+        "difference": 0.10445,
+        "mcse": 0.0026911655455582216,
+        "mc_lower": 0.09917531553070588,
+        "mc_upper": 0.10972468446929412
+      },
+      "ordinary_power": {
+        "product": 0.6208,
+        "min": 0.51855
+      },
+      "ordinary_product_minus_minimum": {
+        "difference": 0.10225,
+        "mcse": 0.002768597141424981,
+        "mc_lower": 0.09682354960280704,
+        "mc_upper": 0.10767645039719295
+      }
+    },
+    {
+      "scenario": {
+        "scenario": "additive",
+        "global_shift": 0.1,
+        "burst_width": 2,
+        "burst_shift": 0.4,
+        "cluster_probability": ""
+      },
+      "matched_product_minus_minimum": {
+        "difference": -0.0498,
+        "mcse": 0.002220640574750473,
+        "mc_lower": -0.05415245552651093,
+        "mc_upper": -0.04544754447348907
+      },
+      "ordinary_power": {
+        "product": 0.33015,
+        "min": 0.3917
+      },
+      "ordinary_product_minus_minimum": {
+        "difference": -0.06155,
+        "mcse": 0.00237030816415074,
+        "mc_lower": -0.06619580400173546,
+        "mc_upper": -0.05690419599826455
+      }
+    }
+  ],
   "size_matched_null": [
     {
       "scenario": "additive",

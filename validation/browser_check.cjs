@@ -26,12 +26,14 @@ assert.deepEqual(audit.parseBits("  0 , 1\n1  ", 3), [0, 1, 1]);
 assert.deepEqual(audit.parseBits("10".repeat(20), 40), Array.from({ length: 40 }, (_, i) => 1 - i % 2));
 assert(audit.atMost("1/20", "1/20"));
 assert(!audit.atMost("50000000000000001/1000000000000000000", "1/20"));
-assert.equal(audit.describeWindow({ miss_count: 6, window: [13, 19, 6] }, 40),
+assert.equal(audit.describeWindow({ window: [13, 19, 6], p_scan: "1/2" }),
     " and 6 misses across 7 positions in the strongest window (13–19).");
-assert.equal(audit.describeWindow({ miss_count: 1, window: [7, 7, 1] }, 40),
+assert.equal(audit.describeWindow({ window: [7, 7, 1], p_scan: "1/2" }),
     " and 1 miss across 1 position in the strongest window (7–7).");
-assert.equal(audit.describeWindow({ miss_count: 0, window: [1, 4, 0] }, 40),
-    ", with all windows tied (showing 1–4).");
+assert.equal(audit.describeWindow({ window: [1, 4, 0], p_scan: "1" }),
+    " and a scan p-value of 1.");
+assert.equal(audit.describeWindow({ window: [1, 4, 1], p_scan: "1" }),
+    " and a scan p-value of 1.");
 
 const oversized = 1n << 2000n;
 const hexRatio = `0x${(oversized + 1n).toString(16)}/0x${(oversized * 2n).toString(16)}`;

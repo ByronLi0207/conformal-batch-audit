@@ -240,6 +240,54 @@ def test_long_window_spanning_whole_batch_does_not_need_suffix_states():
     assert scored.p_product == scored.p_count == Fraction(1, comb(26, 4))
 
 
+@pytest.mark.parametrize("proper_widths", [(), (2, 3)])
+def test_full_width_tail_is_lazy_and_does_not_enter_the_scan(monkeypatch, proper_widths):
+    from conformal_batch_audit import core
+
+    m = 8
+    old_proper = ExactAudit(AuditPlan(5, 4, m, proper_widths)) if proper_widths else None
+    original = core._local_tails
+
+    def only_proper_width(m, k, width):
+        assert width < m, "do not build a dense local tail for a full-batch window"
+        return original(m, k, width)
+
+    monkeypatch.setattr(core, "_local_tails", only_proper_width)
+    if proper_widths:
+        # Exercise the geometry preflight branch that needs compression.
+        core.preflight_plan(AuditPlan(39, 36, 300, (14, 300)))
+    audit = ExactAudit(AuditPlan(5, 4, m, (*proper_widths, m)))
+    for word in product((0, 1), repeat=m):
+        result = audit.evaluate(word)
+        k = sum(word)
+        maxima = tuple(max(sum(word[i:i + w]) for i in range(m - w + 1)) for w in proper_widths)
+        assert audit.pvalues_for_maxima(k, (*maxima, k)) == {
+            method: getattr(result, f"p_{method}")
+            for method in ("count", "scan", "product", "min", "iid")
+        }
+        if old_proper is None:
+            assert result.window == (1, m, k)
+            assert result.p_scan == 1
+            assert result.p_product == result.p_min == result.p_count
+        else:
+            assert result == old_proper.evaluate(word)
+
+    full = audit.export_tables()
+    for k, row in enumerate(audit.local_tails):
+        expected = (Fraction(1),) * (k + 1) + (Fraction(0),) * (m - k)
+        assert tuple(row[m]) == expected
+        assert row[m] == expected
+        assert row[m][k] == 1
+        assert row[m][-1] == (1 if k == m else 0)
+        assert row[m][::-2] == expected[::-2]
+        assert full["local_tails"][k][str(m)] == list(map(str, expected))
+
+    expected_without_local = {key: value for key, value in full.items() if key != "local_tails"}
+    assert audit.export_tables(include_local_tails=False) == expected_without_local
+    with pytest.raises(ValueError, match="inconsistent with batch miss count"):
+        audit.pvalues_for_maxima(0, (*(0 for _ in proper_widths), 1))
+
+
 def test_workspace_preflight_accounts_for_automaton_compression():
     from conformal_batch_audit.core import preflight_plan
 

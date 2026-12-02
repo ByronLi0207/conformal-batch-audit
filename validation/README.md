@@ -16,12 +16,12 @@ The [study design](design.json) specifies the seed, cases and **20,000 replicate
 
 Two special alternatives fix the question being asked. A pure global uplift perturbs scores at every position. In the count-preserving alternative, draw a null batch and, with the stated mixture probability, move its same number of misses into a random contiguous run. This leaves the count decision identical to its null counterpart on each coupled draw. It can change the scan decision even when it changes no counts.
 
-| Contrast | Product versus comparator |
-| --- | --- |
-| Width-12 burst, shift 0.40, zero background shift | Product exceeds minimum by 10.45 percentage points (pointwise 95% Monte Carlo interval 9.92 to 10.97). |
-| Width-2 burst, shift 0.40, background shift 0.10 | Product trails minimum by 4.98 points (interval −5.42 to −4.54 for product minus minimum). |
-| Pure global shift 0.10 | Count rejects 34.44% and product rejects 26.10%. |
-| Pure clustering with mixture probability 1 | Scan rejects 73.30% and product rejects 67.28%. Count retains its null behavior. |
+| Contrast | Exact-size randomized comparison | Ordinary product and comparator power in the same simulated draws |
+| --- | --- | --- |
+| Width-12 burst, shift 0.40, zero background shift | Product minus minimum +10.45 percentage points (pointwise 95% Monte Carlo interval 9.92 to 10.97). | 62.080% and 51.855%. |
+| Width-2 burst, shift 0.40, background shift 0.10 | Product minus minimum −4.98 points (pointwise interval −5.42 to −4.54). | 33.015% and 39.170%. |
+
+In the exact-size comparison, a pure global shift of 0.10 gives 34.44% count power and 26.10% product power. When miss counts stay fixed and every word is moved into one cluster, the scan rejects 73.30% and product rejects 67.28%. Count retains its null behavior in that case.
 
 This is a prespecified comparison at one calibration and window design. The largest gain and loss summarize the simulated grid. Their intervals describe pointwise Monte Carlo uncertainty and do not adjust for selecting an extreme cell. [Power and marginal MCSE](power.csv) · [Paired differences, MCSE and intervals](paired.csv) · [Machine-readable summary](study.json)
 
@@ -29,17 +29,21 @@ The [cross-design study](r1_study.md) reports ordinary nonrandomized power along
 
 The [run and likelihood study](r3_power.md) also matches the run rules by marginal size. It uses a second design with nonlinear score shifts and exact word enumeration to compare the product test with a likelihood rule tailored to one prespecified alternative.
 
+The [total-runs comparison](r4_runs.md) applies the Wald–Wolfowitz lower-tail diagnostic to the same nonlinear score shifts. Both the product and total-runs rules attain the same exact marginal null size under the shared-cutoff law.
+
 ## Conditional risk and stationary dependence
 
 [Conditional risk](conditional.csv) enumerates the rejection fraction at every possible miss total. It then averages those fractions using binomial weights for an already fixed threshold with i.i.d. misses. The same code recovers the nonrandomized marginal size exactly when averaging with the beta-binomial count law. For example, the product rejection rate in this design ranges from **3.14%** at a 10% miss probability to **21.44%** at 20%. This is an exact calculation for the stated conditional model.
 
 [Dependence stress](dependence.csv) simulates a stationary Gaussian AR(1) trajectory across calibration and audit, using absolute values as scores. Marginal score distributions stay fixed when the serial parameter changes. At $\phi=0$ the product alarm rate is **4.83%** (Monte Carlo SE **0.15** percentage points). At $\phi=0.6$ it is **21.25%** (SE **0.29** points). These are simulated alarm rates under different score laws. Joint exchangeability fails for the serially dependent alternatives. The result demonstrates how dependence alone can produce an alarm without a change in the marginal score law.
 
-The [fixed-horizon study](r3_reuse.md) integrates the probability of any alarm when a common calibration cutoff is reused across independent audit batches. It gives exact overall risks and product thresholds for the i.i.d. continuous model, averaging over calibration samples.
+The [split dependence and ordering study](r4_dependence.md) independently varies the transitions within calibration, across the boundary and within the audit batch. It also gives an exact sorting counterexample with marginally unchanged miss counts.
+
+The [fixed-horizon study](r3_reuse.md) calculates the probability of any alarm when a common calibration cutoff is reused over a prespecified horizon. Its pooled-rank guarantee uses joint exchangeability and a single independent uniform ordering within ties.
 
 ## Recorded observations
 
-The [routine chronological replay](weather.md) uses a frozen season-only regression and calendar. It reports interval misses, explores unknown labels from missing source observations, and measures adjacent-day residual correlation. The [event-selected replay](weather_event.md) demonstrates a local cluster in an otherwise on-target batch. Its time window is anchored to an independent official event report. Both replays are descriptive because of serial dependence, and the event-selected example is retrospective. [Official source and licence](weather_data.md)
+The [routine chronological replay](weather.md) uses a frozen season-only regression and calendar. It reports misses against closed intervals, explores unknown labels from missing source observations, and measures adjacent-day residual correlation. The [event-selected replay](weather_event.md) illustrates a local cluster and anchors its time window to an official event report. Both replays are retrospective and their p-values are descriptive. [Official source and licence](weather_data.md) · [Prospective protocol draft](weather_prospective.md)
 
 ## Rebuild
 

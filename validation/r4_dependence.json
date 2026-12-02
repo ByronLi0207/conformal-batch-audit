@@ -1,0 +1,351 @@
+{
+  "plan": {
+    "n_calibration": 39,
+    "rank": 36,
+    "batch_size": 40,
+    "windows": [
+      4,
+      7
+    ],
+    "alpha": "1/20"
+  },
+  "replicates": 20000,
+  "innovation_seed": 2026120202,
+  "boundary_uniform_seed": 2026120203,
+  "order": {
+    "exchangeable": {
+      "product": {
+        "exact": "56808145803/1179919953190",
+        "value": 0.048145762472627925
+      },
+      "count": {
+        "exact": "810788632/22084063295",
+        "value": 0.03671374335281717
+      }
+    },
+    "ordered_by_score": {
+      "product": {
+        "exact": "20518/30415",
+        "value": 0.6746013480190696
+      },
+      "count": {
+        "exact": "810788632/22084063295",
+        "value": 0.03671374335281717
+      }
+    }
+  },
+  "dependence": [
+    {
+      "phi": {
+        "calibration": 0.0,
+        "boundary": 0.0,
+        "audit": 0.0
+      },
+      "ordinary": {
+        "product": {
+          "alarms": 966,
+          "rate": 0.0483,
+          "mcse": 0.0015160328162675109,
+          "difference_from_iid": 0.0,
+          "paired_mcse": 0.0
+        },
+        "count": {
+          "alarms": 694,
+          "rate": 0.0347,
+          "mcse": 0.0012941389029003032,
+          "difference_from_iid": 0.0,
+          "paired_mcse": 0.0
+        }
+      },
+      "matched": {
+        "product": {
+          "alarms": 987,
+          "rate": 0.04935,
+          "mcse": 0.0015315772507451266,
+          "difference_from_iid": 0.0,
+          "paired_mcse": 0.0
+        },
+        "count": {
+          "alarms": 974,
+          "rate": 0.0487,
+          "mcse": 0.001521977496548487,
+          "difference_from_iid": 0.0,
+          "paired_mcse": 0.0
+        }
+      }
+    },
+    {
+      "phi": {
+        "calibration": 0.0,
+        "boundary": 0.0,
+        "audit": 0.6
+      },
+      "ordinary": {
+        "product": {
+          "alarms": 3906,
+          "rate": 0.1953,
+          "mcse": 0.002803193803503425,
+          "difference_from_iid": 0.147,
+          "paired_mcse": 0.002963104621752322
+        },
+        "count": {
+          "alarms": 1123,
+          "rate": 0.05615,
+          "mcse": 0.0016278387128336761,
+          "difference_from_iid": 0.02145,
+          "paired_mcse": 0.0016732109420939242
+        }
+      },
+      "matched": {
+        "product": {
+          "alarms": 3936,
+          "rate": 0.1968,
+          "mcse": 0.002811314283391311,
+          "difference_from_iid": 0.14745,
+          "paired_mcse": 0.002968310195763056
+        },
+        "count": {
+          "alarms": 1422,
+          "rate": 0.0711,
+          "mcse": 0.0018172065100037476,
+          "difference_from_iid": 0.0224,
+          "paired_mcse": 0.0018520484616162743
+        }
+      }
+    },
+    {
+      "phi": {
+        "calibration": 0.0,
+        "boundary": 0.6,
+        "audit": 0.0
+      },
+      "ordinary": {
+        "product": {
+          "alarms": 962,
+          "rate": 0.0481,
+          "mcse": 0.0015130497348071542,
+          "difference_from_iid": -0.0002,
+          "paired_mcse": 0.000469051170396176
+        },
+        "count": {
+          "alarms": 697,
+          "rate": 0.03485,
+          "mcse": 0.0012968322462832268,
+          "difference_from_iid": 0.00015,
+          "paired_mcse": 0.00040312157018698155
+        }
+      },
+      "matched": {
+        "product": {
+          "alarms": 995,
+          "rate": 0.04975,
+          "mcse": 0.0015374481698580932,
+          "difference_from_iid": 0.0004,
+          "paired_mcse": 0.00046368389031484247
+        },
+        "count": {
+          "alarms": 975,
+          "rate": 0.04875,
+          "mcse": 0.0015227185803686773,
+          "difference_from_iid": 5e-05,
+          "paired_mcse": 0.00045001111152950986
+        }
+      }
+    },
+    {
+      "phi": {
+        "calibration": 0.0,
+        "boundary": 0.6,
+        "audit": 0.6
+      },
+      "ordinary": {
+        "product": {
+          "alarms": 3894,
+          "rate": 0.1947,
+          "mcse": 0.0027999277669254253,
+          "difference_from_iid": 0.1464,
+          "paired_mcse": 0.0029645895904107837
+        },
+        "count": {
+          "alarms": 1141,
+          "rate": 0.05705,
+          "mcse": 0.0016400502659979662,
+          "difference_from_iid": 0.02235,
+          "paired_mcse": 0.0016919417863361663
+        }
+      },
+      "matched": {
+        "product": {
+          "alarms": 3925,
+          "rate": 0.19625,
+          "mcse": 0.0028083441518090336,
+          "difference_from_iid": 0.1469,
+          "paired_mcse": 0.0029709360179985623
+        },
+        "count": {
+          "alarms": 1441,
+          "rate": 0.07205,
+          "mcse": 0.0018283708253524504,
+          "difference_from_iid": 0.02335,
+          "paired_mcse": 0.0018696025368196
+        }
+      }
+    },
+    {
+      "phi": {
+        "calibration": 0.6,
+        "boundary": 0.0,
+        "audit": 0.0
+      },
+      "ordinary": {
+        "product": {
+          "alarms": 1431,
+          "rate": 0.07155,
+          "mcse": 0.0018225064814699563,
+          "difference_from_iid": 0.02325,
+          "paired_mcse": 0.001811252579513785
+        },
+        "count": {
+          "alarms": 1298,
+          "rate": 0.0649,
+          "mcse": 0.0017419527835162468,
+          "difference_from_iid": 0.0302,
+          "paired_mcse": 0.0017534399697698177
+        }
+      },
+      "matched": {
+        "product": {
+          "alarms": 1481,
+          "rate": 0.07405,
+          "mcse": 0.0018515749714769856,
+          "difference_from_iid": 0.0247,
+          "paired_mcse": 0.0018397458338685435
+        },
+        "count": {
+          "alarms": 1646,
+          "rate": 0.0823,
+          "mcse": 0.0019432795732987056,
+          "difference_from_iid": 0.0336,
+          "paired_mcse": 0.0019464689663777981
+        }
+      }
+    },
+    {
+      "phi": {
+        "calibration": 0.6,
+        "boundary": 0.0,
+        "audit": 0.6
+      },
+      "ordinary": {
+        "product": {
+          "alarms": 4264,
+          "rate": 0.2132,
+          "mcse": 0.0028960814905661754,
+          "difference_from_iid": 0.1649,
+          "paired_mcse": 0.003103366082828805
+        },
+        "count": {
+          "alarms": 1697,
+          "rate": 0.08485,
+          "mcse": 0.001970412107910424,
+          "difference_from_iid": 0.05015,
+          "paired_mcse": 0.002117067068764871
+        }
+      },
+      "matched": {
+        "product": {
+          "alarms": 4310,
+          "rate": 0.2155,
+          "mcse": 0.0029074021909601703,
+          "difference_from_iid": 0.16615,
+          "paired_mcse": 0.0031141120339011545
+        },
+        "count": {
+          "alarms": 2078,
+          "rate": 0.1039,
+          "mcse": 0.0021576004032257687,
+          "difference_from_iid": 0.0552,
+          "paired_mcse": 0.002331934796685962
+        }
+      }
+    },
+    {
+      "phi": {
+        "calibration": 0.6,
+        "boundary": 0.6,
+        "audit": 0.0
+      },
+      "ordinary": {
+        "product": {
+          "alarms": 1442,
+          "rate": 0.0721,
+          "mcse": 0.0018289558496584874,
+          "difference_from_iid": 0.0238,
+          "paired_mcse": 0.001832169708922215
+        },
+        "count": {
+          "alarms": 1287,
+          "rate": 0.06435,
+          "mcse": 0.001735065956959562,
+          "difference_from_iid": 0.02965,
+          "paired_mcse": 0.0017531963837168938
+        }
+      },
+      "matched": {
+        "product": {
+          "alarms": 1488,
+          "rate": 0.0744,
+          "mcse": 0.0018555947833511495,
+          "difference_from_iid": 0.02505,
+          "paired_mcse": 0.0018577667883434652
+        },
+        "count": {
+          "alarms": 1629,
+          "rate": 0.08145,
+          "mcse": 0.001934113459701886,
+          "difference_from_iid": 0.03275,
+          "paired_mcse": 0.0019478351003303395
+        }
+      }
+    },
+    {
+      "phi": {
+        "calibration": 0.6,
+        "boundary": 0.6,
+        "audit": 0.6
+      },
+      "ordinary": {
+        "product": {
+          "alarms": 4249,
+          "rate": 0.21245,
+          "mcse": 0.00289236060597568,
+          "difference_from_iid": 0.16415,
+          "paired_mcse": 0.003101728535993366
+        },
+        "count": {
+          "alarms": 1678,
+          "rate": 0.0839,
+          "mcse": 0.0019603671849936686,
+          "difference_from_iid": 0.0492,
+          "paired_mcse": 0.0021152285241990945
+        }
+      },
+      "matched": {
+        "product": {
+          "alarms": 4294,
+          "rate": 0.2147,
+          "mcse": 0.002903479894884757,
+          "difference_from_iid": 0.16535,
+          "paired_mcse": 0.00311383263401931
+        },
+        "count": {
+          "alarms": 2057,
+          "rate": 0.10285,
+          "mcse": 0.0021479278095410934,
+          "difference_from_iid": 0.05415,
+          "paired_mcse": 0.0023197322976793344
+        }
+      }
+    }
+  ]
+}

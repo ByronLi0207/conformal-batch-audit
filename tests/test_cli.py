@@ -1,6 +1,7 @@
 import csv
 from decimal import Decimal
 from fractions import Fraction
+from hashlib import sha256
 import json
 from math import comb
 from pathlib import Path
@@ -71,6 +72,8 @@ def test_audit_scores_uses_plan_and_stable_exact_output(
     [
         ("other\n1\n2\n3\n4\n5\n", "score"),
         ("score\nNaN\n2\n3\n4\n5\n", "finite"),
+        ("score\n1_._2\n2\n3\n4\n5\n", "finite ASCII decimal"),
+        ("score\n\u0661\n2\n3\n4\n5\n", "finite ASCII decimal"),
         ("score\n1\n2\n3\n4\n", "batch size"),
         ("score\n1,2\n2\n3\n4\n5\n", "row 2"),
     ],
@@ -96,11 +99,91 @@ def test_invalid_alpha_is_reported(capsys: pytest.CaptureFixture[str]) -> None:
     assert "alpha" in capsys.readouterr().err
 
 
+def test_extreme_alpha_round_trips_as_exact_fraction(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    command = ["plan", "--n-calibration", "4", "--rank", "3", "--batch-size", "5", "--windows", "2,4"]
+    assert main(command + ["--alpha", "1e-5000"]) == 0
+    saved = capsys.readouterr().out
+    data = json.loads(saved)
+    numerator, denominator = data["alpha"].split("/")
+    assert numerator == "0x1" and denominator.startswith("0x")
+    assert Fraction(int(numerator, 0), int(denominator, 0)) == Fraction(1, 10**5000)
+    assert main(command + ["--alpha", data["alpha"]]) == 0
+    assert capsys.readouterr().out == saved
+
+    plan.write_text(saved, encoding="utf-8")
+    write_scores(cal, [" -2. ", " +.0 ", "1.e+0", "2e0"])
+    write_scores(batch, [3, 4, 5, 6, 7])
+    assert run_audit(plan, cal, batch) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["plan"]["alpha"] == data["alpha"]
+    assert report["threshold"] == 1
+    assert report["product_alert"] is False
+    assert report["exact_product_size"] == "0"
+
+
 def run_audit(
     plan: Path, cal: Path, batch: Path, *, as_json: bool = True, closed: bool = False,
 ) -> int:
     args = ["audit", "--plan", str(plan), "--calibration", str(cal), "--batch", str(batch)]
     return main(args + (["--json"] if as_json else []) + (["--closed"] if closed else []))
+
+
+def test_plan_can_bind_both_exact_csv_files_and_detect_reordering(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    plan, cal, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "audit.csv"))
+    shutil.copyfile(examples / "calibration.csv", cal)
+    shutil.copyfile(examples / "dispersed.csv", batch)
+    command = ["plan", "--n-calibration", "39", "--rank", "36", "--batch-size", "40",
+               "--windows", "4,7", "--calibration", str(cal), "--batch", str(batch)]
+    assert main(command) == 0
+    saved = capsys.readouterr().out
+    frozen = json.loads(saved)
+    assert frozen["input_sha256"] == {
+        "calibration": sha256(cal.read_bytes()).hexdigest(),
+        "batch": sha256(batch.read_bytes()).hexdigest(),
+    }
+    plan.write_text(saved, encoding="utf-8")
+    assert run_audit(plan, cal, batch) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["plan"]["input_sha256"] == frozen["input_sha256"]
+    assert report["product_alert"] is False
+
+    calibration_bytes = cal.read_bytes()
+    cal.write_bytes(calibration_bytes + b"\n")
+    with pytest.raises(SystemExit) as error:
+        run_audit(plan, cal, batch)
+    output = capsys.readouterr()
+    assert error.value.code == 2 and output.out == ""
+    assert str(cal) in output.err and "SHA-256" in output.err
+    cal.write_bytes(calibration_bytes)
+
+    scores = batch.read_text(encoding="utf-8").splitlines()[1:]
+    write_scores(batch, sorted(scores, key=Decimal))
+    with pytest.raises(SystemExit) as error:
+        run_audit(plan, cal, batch)
+    output = capsys.readouterr()
+    assert error.value.code == 2 and output.out == ""
+    assert str(batch) in output.err and "SHA-256" in output.err
+    del frozen["input_sha256"]
+    plan.write_text(json.dumps(frozen), encoding="utf-8")
+    assert run_audit(plan, cal, batch) == 0
+    assert json.loads(capsys.readouterr().out)["product_alert"] is True
+
+
+def test_plan_rejects_incomplete_file_binding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["plan", "--n-calibration", "4", "--rank", "3", "--batch-size", "5",
+              "--windows", "2,4", "--calibration", str(tmp_path / "cal.csv")])
+    output = capsys.readouterr()
+    assert error.value.code == 2 and output.out == ""
+    assert "must be supplied together" in output.err
 
 
 @pytest.mark.parametrize("key,new_value", [("rank", 4), ("alpha", "1/100000")])

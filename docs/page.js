@@ -16,8 +16,8 @@
         ["product", "Exact product"], ["min", "Exact minimum"], ["count", "Count only"],
         ["scan", "Scan only"], ["iid", "Naive binomial"],
     ];
-    const presets = ["dispersed", "clustered"];
-    const referenceRows = presets.map(key => ({
+    const presets = { ...data.fixtures, covered: Array(batch_size).fill(0) };
+    const referenceRows = ["dispersed", "clustered"].map(key => ({
         key,
         label: key === "dispersed" ? "Dispersed misses" : "Clustered misses",
         bits: data.fixtures[key],
@@ -44,6 +44,7 @@
     let bits = data.fixtures.clustered.slice();
     let evaluation = audit.evaluate(bits, data);
     let chartWidth = 0;
+    let draftPending = false;
 
     function svgElement(parent, tag, attributes, label) {
         const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -61,9 +62,11 @@
         const left = narrow ? 12 : 132;
         const right = width - (narrow ? 12 : 123);
         const selected = preset.value;
-        const chartRows = selected === "custom"
-            ? [...referenceRows, { key: "custom", label: "Edited batch", bits, p: evaluation.p_product }]
-            : referenceRows;
+        const chartRows = referenceRows.some(row => row.key === selected) ? referenceRows
+            : [...referenceRows, {
+                key: selected, label: selected === "covered" ? "All covered" : "Edited batch",
+                bits, p: evaluation.p_product,
+            }];
         const rows = chartRows.map((_, i) => (narrow ? 46 : 43) + i * (narrow ? 58 : 53));
         const axis = rows[rows.length - 1] + (narrow ? 35 : 34);
         const height = axis + 42;
@@ -112,7 +115,7 @@
             });
         }
 
-        if (evaluation.miss_count > 0 && evaluation.miss_count < batch_size) {
+        if (evaluation.p_scan !== "1") {
             const bracketY = currentY + 14;
             const path = "M " + x(start) + " " + (bracketY - 4) + " v 4 H " + x(end) + " v -4";
             svgElement(next, "path", { d: path, class: "window-mark" });
@@ -157,7 +160,7 @@
 
     function render() {
         evaluation = audit.evaluate(bits, data);
-        preset.value = presets.find(key => bits.every((bit, i) => bit === data.fixtures[key][i])) || "custom";
+        preset.value = Object.keys(presets).find(key => bits.every((bit, i) => bit === presets[key][i])) || "custom";
         for (const [method] of methods) {
             if (method === "product") continue;
             const p = evaluation["p_" + method];
@@ -168,7 +171,7 @@
         const coverage = percent(1 - evaluation.miss_count / batch_size, 1);
         const decision = evaluation.flag ? "flags" : "does not flag";
         result.textContent = "The product test " + decision + " at " + percent(alpha) + " with " + coverage +
-            " coverage" + audit.describeWindow(evaluation, batch_size);
+            " coverage" + audit.describeWindow(evaluation);
         updatePosition();
     }
 
@@ -179,7 +182,7 @@
     }
 
     preset.addEventListener("change", () => {
-        bits = data.fixtures[preset.value].slice();
+        bits = presets[preset.value].slice();
         render();
     });
     position.addEventListener("input", updatePosition);
@@ -189,20 +192,25 @@
         toggleMiss();
     });
     miss.addEventListener("change", toggleMiss);
-    byId("reset").addEventListener("click", () => {
-        bits = Array(batch_size).fill(0);
-        render();
-    });
-    pasteSummary.addEventListener("click", () => {
-        if (pasteDetails.open) return;
-        sequence.value = bits.join("");
+    function clearPasteError() {
         sequence.removeAttribute("aria-invalid");
         pasteError.hidden = true;
+    }
+    sequence.addEventListener("input", () => {
+        draftPending = true;
+        clearPasteError();
+    });
+    pasteSummary.addEventListener("click", () => {
+        if (pasteDetails.open || draftPending) return;
+        sequence.value = bits.join("");
+        clearPasteError();
     });
     byId("paste-form").addEventListener("submit", event => {
         event.preventDefault();
         try {
             bits = audit.parseBits(sequence.value, batch_size);
+            draftPending = false;
+            clearPasteError();
             render();
             pasteDetails.open = false;
             pasteSummary.focus();

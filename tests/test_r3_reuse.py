@@ -2,7 +2,7 @@ from fractions import Fraction
 from itertools import combinations, permutations, product
 
 from conformal_batch_audit import AuditPlan, ExactAudit
-from validation.r3_reuse import beta_integrals, planned_cutoff, safe_word_counts, shared_risk
+from validation.r3_reuse import beta_integrals, planned_cutoff, render, results, safe_word_counts, shared_risk
 
 
 def test_shared_calibration_matches_independent_rank_enumeration():
@@ -39,3 +39,19 @@ def test_planned_cutoff_is_largest_feasible_support_level():
     next_cutoff = min(p for p in audit.joint_tails["product"].values() if p > cutoff)
     assert target < reused < 1 - (1 - single) ** batches
     assert size <= target < shared_risk(safe_word_counts(audit, next_cutoff), batches, moments)
+
+
+def test_report_preserves_exact_boundary_and_quantifies_independent_ties():
+    data = results()
+    ten_batches = data["horizons"][-1]
+    cutoff = Fraction(63827324203277, 10241705193689200)
+    assert Fraction(ten_batches["planned_product_cutoff"]["exact"]) == cutoff
+    assert f"`{cutoff}`" in render(data)
+    examples = data["ten_batch_counterexample"]
+    assert examples["rounded_cutoff"] == "0.0062320993"
+    rounded_risk = Fraction(examples["rounded_cutoff_risk"]["exact"])
+    assert f"{float(rounded_risk):.2%}" == "4.23%"
+    assert rounded_risk < Fraction(ten_batches["planned_shared_risk"]["exact"])
+    independent = Fraction(examples["independent_all_tied_risk"]["exact"])
+    assert independent == 1 - (1 - cutoff) ** 10
+    assert independent > Fraction(1, 20)
