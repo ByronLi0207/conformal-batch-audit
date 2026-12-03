@@ -11,3 +11,4 @@ keywords:
   - exact inference
   - scan statistics
   - prediction reliability
+repository-code: "https://github.com/ByronLi0207/conformal-batch-audit"
