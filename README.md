@@ -56,7 +56,7 @@ The strongest window locates all six misses in rows 13–19, counting from 1.
 | Use the audit in Python | [Run the Python example](docs/details.md#from-python) |
 | Check real day-ahead demand forecasts | [New England electricity demand](docs/case-isne.md) |
 | Report issued coverage or collect daily audits | [Review issued intervals](docs/details.md#review-issued-intervals), [Summarize daily audits](docs/details.md#summarize-daily-audits) |
-| Summarize issued coverage by day ([example](docs/details.md#summarize-issued-intervals-by-day)) | `conformal-batch-audit summarize-intervals --batch examples/synthetic-dayahead-month.csv --group-by operating_date,feeder_id,model_version --id-column reading_id --actual-column actual_load_mw --lower-column p05_load_mw --upper-column p95_load_mw --unit MW --format markdown --output issued-by-day.md` |
+| Summarize issued coverage by day | [Run the two-day example](docs/details.md#summarize-issued-intervals-by-day) |
 | Compare batches in a browser | [40-row interactive example](docs/details.md#compare-batches-in-your-browser) |
 
 ## Input format

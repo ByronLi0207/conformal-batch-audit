@@ -45,7 +45,7 @@ conformal-batch-audit check --calibration examples/calibration.csv \
 
 ## Plan a check for prediction intervals
 
-Provide `y`, `lower`, and `upper` in both CSVs. The bounds must come from the same predictor before conformal calibration. The tool scores each row as `max(lower - y, y - upper)` and uses cutoff `q` to form `[lower - q, upper + q]`.
+Create `interval-plan.json` with the `plan` command below. Provide `y`, `lower`, and `upper` in both CSVs. The bounds must come from the same predictor before conformal calibration. The tool scores each row as `max(lower - y, y - upper)` and uses cutoff `q` to form `[lower - q, upper + q]`.
 The default text report shows `q` in the input units. A negative adjustment shrinks the interval.
 
 Before looking at outcomes, save the output of `plan` with your expected row counts. It checks the window design and converts coverage to a cutoff rank. Add `--closed` to use literal interval containment, including endpoints. The example CSVs contain synthetic load readings.
@@ -70,7 +70,7 @@ Omit `--intervals` in `plan` for score files, or use `check --intervals` for a d
 
 ## Save a plan for score files
 
-Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Follow the [CSV input rules](#check-score-files). Use `plan --intervals` to freeze `y`, `lower`, and `upper` as the input columns instead. The plan records `input_format: "intervals"` for `audit` to select the parser. Plans without this field use score CSVs. Scientific notation is accepted. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
+Create `audit-plan.json` with the `plan` command below. Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Follow the [CSV input rules](#check-score-files). Use `plan --intervals` to freeze `y`, `lower`, and `upper` as the input columns instead. The plan records `input_format: "intervals"` for `audit` to select the parser. Plans without this field use score CSVs. Scientific notation is accepted. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
 
 ```sh
 conformal-batch-audit plan --n-calibration 39 --rank 36 \
@@ -88,7 +88,7 @@ See how to [verify the plan](#verify-a-saved-plan), [replay ties](#read-diagnost
 
 ## Verify a saved plan
 
-First create `audit-plan.json` with the `plan` command in the [score plan example](#save-a-plan-for-score-files).
+Create `audit-plan.json` with the [score plan example](#save-a-plan-for-score-files) and use `shasum` below to save its digest as `audit-plan.sha256`.
 
 The digest check verifies the analysis mode, alarm rule, alpha and any input hashes before scoring. Regenerate older plans with the chosen settings before requiring this check. Existing unverified example plans retain their original behavior.
 
@@ -108,7 +108,7 @@ conformal-batch-audit audit --plan audit-plan.json \
 
 ## Choose what raises an alert
 
-New plans record the analysis mode and alarm rule. Add `--closed` to the `plan` command to count cutoff ties as covered, or `--alarm-rule count` to use the count p-value for the decision. The defaults are randomized ties and product fusion. The report identifies the decision rule. Use `--details` for the other p-values. Under closed endpoints, any window in the report describes the literal misses and the combined decision uses the conservative bound. For machine use, `alert` and `exact_alarm_size` describe the chosen rule in a new plan. Legacy plans expose the product decision as `product_alert`.
+Create `count-plan.json` with the `plan` command below. New plans record the analysis mode and alarm rule. Add `--closed` to the `plan` command to count cutoff ties as covered, or `--alarm-rule count` to use the count p-value for the decision. The defaults are randomized ties and product fusion. The report identifies the decision rule. Use `--details` for the other p-values. Under closed endpoints, any window in the report describes the literal misses and the combined decision uses the conservative bound. For machine use, `alert` and `exact_alarm_size` describe the chosen rule in a new plan. Legacy plans expose the product decision as `product_alert`.
 
 ```sh
 conformal-batch-audit plan --n-calibration 39 --rank 36 \
@@ -188,10 +188,10 @@ CSV is UTF-8 with a byte order mark for Excel. Import keys with leading zeros as
 
 ## Summarize issued intervals by day
 
-Use one local CSV with one input row per hour in each group. The [synthetic month example](../examples/synthetic-dayahead-month.csv) contains 48 hours from two invented operating days. The command uses the original issued limits, with endpoint hits counted as covered.
+Use the [synthetic two-day example](../examples/synthetic-dayahead-two-days.csv) to summarize 48 hours from two invented operating days. Supply one CSV row per hour in each group. The command uses the original issued limits, with endpoint hits counted as covered.
 
 ```sh
-conformal-batch-audit summarize-intervals --batch examples/synthetic-dayahead-month.csv \
+conformal-batch-audit summarize-intervals --batch examples/synthetic-dayahead-two-days.csv \
   --group-by operating_date,feeder_id,model_version --id-column reading_id \
   --actual-column actual_load_mw --lower-column p05_load_mw --upper-column p95_load_mw \
   --unit MW --format markdown --output issued-by-day.md
@@ -202,16 +202,16 @@ Original interval coverage: 64.6% (31/48 hours) across 2 groups.
 Wrote issued-by-day.md.
 ```
 
-Source file is synthetic-dayahead-month.csv. Values and limits are in MW. Endpoints count as covered.
+Source file is synthetic-dayahead-two-days.csv. Endpoints count as covered.
 
 Columns for actual, lower limit, and upper limit are actual\_load\_mw, p05\_load\_mw, and p95\_load\_mw.
 
 Shared group keys are feeder\_id = F07, model\_version = da-v2.4.
 
-| operating\_date | Hours covered | Below lower limit | Above upper limit | Largest miss | Largest miss record key (reading\_id) |
+| operating\_date | Hours covered | Below lower limit | Above upper limit | Largest miss (MW) | Largest miss record key (reading\_id) |
 | --- | --- | --- | --- | --- | --- |
-| 2026-09-09 | 14/24 (58.33%) | 6 | 4 | 3.4 | F07-20260909-0600 |
-| 2026-09-11 | 17/24 (70.83%) | 1 | 6 | 7.8 | F07-20260911-1900 |
+| 2026-09-09 | 14/24 (58.33%) | 6 | 4 | 3.4 below | F07-20260909-0600 |
+| 2026-09-11 | 17/24 (70.83%) | 1 | 6 | 7.8 above | F07-20260911-1900 |
 
 Put the operating date column first in `--group-by`. Use `YYYY-MM-DD`, `YYYY/MM/DD`, or `M/D/YYYY` for that column. Dates are written as `YYYY-MM-DD`. The other group keys and record keys keep their original values. Groups follow first appearance. If the largest misses tie, the first input row supplies the record key.
 
@@ -250,7 +250,8 @@ Repeat `--day DATE JSON CSV` for more days. The dates supplied set the row order
 
 ## From Python
 
-```python
+```sh
+python - <<'PY'
 from conformal_batch_audit import AuditPlan, ExactAudit, score_batch
 
 calibration_scores = range(1, 40)
@@ -259,6 +260,7 @@ plan = AuditPlan(n_calibration=39, rank=36, batch_size=40, windows=(4, 7))
 scored = score_batch(calibration_scores, batch_scores, plan)
 result = ExactAudit(plan).evaluate(scored.misses)
 print(result.miss_count, float(result.p_product))   # 6 4.429638996733302e-05
+PY
 ```
 
 All p-values are exact `Fraction` objects.

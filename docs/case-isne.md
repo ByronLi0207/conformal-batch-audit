@@ -5,7 +5,7 @@ These are ISO New England's hourly demand and day-ahead point forecasts in MWh.
 Downloaded on 2026-12-10 from the [U.S. Energy Information Administration, Form EIA-930](https://www.eia.gov/electricity/930-content/about.html).
 The data are in the public domain under the [EIA reuse policy](https://www.eia.gov/about/copyrights_reuse.php).
 
-Run the commands from the cloned repository root after following the [install steps](../README.md#install).
+From the cloned repository root after following the [install steps](../README.md#install), create `isne-case-plan.json` with the `plan` command below.
 The example uses the bundled [calibration CSV](../examples/isne-calibration.csv) and [batch CSV](../examples/isne-batch.csv).
 Calibrate on January 8–14, 2024, and audit January 16 in Eastern Standard Time.
 Leave January 15 for day-ahead forecast issuance. Use hour-ending UTC order.

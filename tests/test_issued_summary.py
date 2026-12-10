@@ -63,17 +63,18 @@ def test_markdown_keeps_shared_keys_and_settings_above_table(tmp_path):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'daily.md'
     batch.write_text(HEADER + '2026-09-09,F|07,v_2,<first>,40.5,33,40,\n'
+                     '2026-09-10,F|07,v_2,0002,32.75,33,40,\n'
                      '2026-09-11,F|07,v_2,0001,33,33,40,\n', encoding='utf-8')
 
     assert summarize(batch, output, '--format', 'markdown') == 0
     preamble, table = output.read_text(encoding='utf-8').split('\n| ', 1)
-    assert 'issued.csv' in preamble
-    assert 'MW' in preamble and 'Endpoints count as covered.' in preamble
+    assert 'Source file is issued.csv. Endpoints count as covered.' in preamble
     assert 'Actual MW' in preamble and 'Low MW' in preamble and 'High MW' in preamble
     assert r'Feeder ID = F\|07' in preamble and r'Model Version = v\_2' in preamble
     assert table.startswith('Operating Date | Hours covered | Below lower limit | Above upper limit | '
-                            'Largest miss | Largest miss record key (Reading ID) |\n')
-    assert '| 2026-09-09 | 0/1 (0.00%) | 0 | 1 | 0.5 | &lt;first&gt; |' in table
+                            'Largest miss (MW) | Largest miss record key (Reading ID) |\n')
+    assert '| 2026-09-09 | 0/1 (0.00%) | 0 | 1 | 0.5 above | &lt;first&gt; |' in table
+    assert '| 2026-09-10 | 0/1 (0.00%) | 1 | 0 | 0.25 below | 0002 |' in table
     assert '| 2026-09-11 | 1/1 (100.00%) | 0 | 0 |  |  |' in table
 
 

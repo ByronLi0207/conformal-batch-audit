@@ -177,14 +177,16 @@ def summarize_intervals(
         covered_hours += covered
         coverage = f"{covered / total:.2%}"
         coverage_fields = [f"{covered}/{total} ({coverage})"] if markdown else [covered, total, coverage[:-1]]
-        _, largest, record_key = max(hours, key=lambda hour: hour[1])
-        miss_fields = [largest, record_key] if largest else ["", ""]
+        direction, largest, record_key = max(hours, key=lambda hour: hour[1])
+        miss_fields = ["", ""]
+        if largest:
+            side = "below" if direction == "Below lower limit" else "above"
+            miss_fields = [f"{largest} {side}" if markdown else largest, record_key]
         rows.append([*(key[index] for index in included), *coverage_fields, below, above, *miss_fields])
 
     total_hours = len(records.rows)
     if covered_hours < total_hours:
-        amount_label = "Largest miss" if markdown else f"Largest miss ({unit})"
-        headings.extend((amount_label, f"Largest miss record key ({labels[id_index]})"))
+        headings.extend((f"Largest miss ({unit})", f"Largest miss record key ({labels[id_index]})"))
     else:
         rows = [row[:-2] for row in rows]
 
@@ -193,8 +195,7 @@ def summarize_intervals(
     summary = (f"Original interval coverage: {covered_hours / total_hours:.1%} ({covered_hours}/{total_hours} hours) "
                f"across {group_count} {group_label}.")
     actual_label, lower_label, upper_label = (_one_line(labels[indices[name]]) for name in (actual, lower, upper))
-    preamble = [summary, f"Source file is {_one_line(batch.name)}. Values and limits are in {unit}. "
-                         "Endpoints count as covered.",
+    preamble = [summary, f"Source file is {_one_line(batch.name)}. Endpoints count as covered.",
                 f"Columns for actual, lower limit, and upper limit are {actual_label}, {lower_label}, and {upper_label}."]
     if shared:
         preamble.append("Shared group keys are " + ", ".join(shared) + ".")
