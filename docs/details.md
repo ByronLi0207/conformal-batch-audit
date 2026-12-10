@@ -186,6 +186,37 @@ With no column options, the expected headers are `y`, `lower`, `upper`, `timesta
 
 CSV is UTF-8 with a byte order mark for Excel. Import keys with leading zeros as text. For sharing, use `--format markdown --output issued-review.md` in place of `--output issued-review.csv`. The Markdown report shows the source keys, directions, and amounts, with shared input fields above the table. Use `--overwrite-output` to replace a report.
 
+## Summarize issued intervals by day
+
+Use one local CSV with one input row per hour in each group. The [synthetic month example](../examples/synthetic-dayahead-month.csv) contains 48 hours from two invented operating days. The command uses the original issued limits, with endpoint hits counted as covered.
+
+```sh
+conformal-batch-audit summarize-intervals --batch examples/synthetic-dayahead-month.csv \
+  --group-by operating_date,feeder_id,model_version --id-column reading_id \
+  --actual-column actual_load_mw --lower-column p05_load_mw --upper-column p95_load_mw \
+  --unit MW --format markdown --output issued-by-day.md
+```
+
+```text
+Original interval coverage: 64.6% (31/48 hours) across 2 groups.
+Wrote issued-by-day.md.
+```
+
+Source file is synthetic-dayahead-month.csv. Values and limits are in MW. Endpoints count as covered.
+
+Columns for actual, lower limit, and upper limit are actual\_load\_mw, p05\_load\_mw, and p95\_load\_mw.
+
+Shared group keys are feeder\_id = F07, model\_version = da-v2.4.
+
+| operating\_date | Hours covered | Below lower limit | Above upper limit | Largest miss | Largest miss record key (reading\_id) |
+| --- | --- | --- | --- | --- | --- |
+| 2026-09-09 | 14/24 (58.33%) | 6 | 4 | 3.4 | F07-20260909-0600 |
+| 2026-09-11 | 17/24 (70.83%) | 1 | 6 | 7.8 | F07-20260911-1900 |
+
+Put the operating date column first in `--group-by`. Use `YYYY-MM-DD`, `YYYY/MM/DD`, or `M/D/YYYY` for that column. Dates are written as `YYYY-MM-DD`. The other group keys and record keys keep their original values. Groups follow first appearance. If the largest misses tie, the first input row supplies the record key.
+
+Use `--output issued-by-day.csv` without `--format markdown` for Excel. The CSV keeps every group column and puts the unit in the largest miss header. The largest miss fields are blank for a group with full coverage, and both columns are left out if all groups have full coverage. Import keys with leading zeros as text.
+
 ## Summarize daily audits
 
 Create `isne-audit.json` and `isne-misses.csv` with the plan and audit commands below, using the bundled [New England electricity demand inputs](case-isne.md). Give the summary each operating date, JSON report, and matching `--misses-output` file. Use `--id-column` with the timestamp column when you run the audit.

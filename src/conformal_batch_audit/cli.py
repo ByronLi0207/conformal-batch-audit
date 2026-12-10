@@ -747,19 +747,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         output.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
         output.add_argument("--details", action="store_true", help="show diagnostics and verification details")
     issued = sub.add_parser("review-intervals", help="describe coverage of the intervals that were issued")
-    issued.add_argument("--batch", type=Path, required=True, action=_StoreOnce, help="CSV of issued intervals")
-    issued.add_argument("--actual-column", default="y", action=_StoreOnce, help="actual value column (default: y)")
-    issued.add_argument("--lower-column", default="lower", action=_StoreOnce, help="lower limit column (default: lower)")
-    issued.add_argument("--upper-column", default="upper", action=_StoreOnce, help="upper limit column (default: upper)")
+    grouped = sub.add_parser("summarize-intervals", help="summarize issued interval coverage by operating date")
+    for intervals in (issued, grouped):
+        intervals.add_argument("--batch", type=Path, required=True, action=_StoreOnce, help="CSV of issued intervals")
+        intervals.add_argument("--actual-column", default="y", action=_StoreOnce, help="actual value column (default: y)")
+        intervals.add_argument("--lower-column", default="lower", action=_StoreOnce, help="lower limit column (default: lower)")
+        intervals.add_argument("--upper-column", default="upper", action=_StoreOnce, help="upper limit column (default: upper)")
     issued.add_argument("--time-column", default="timestamp", action=_StoreOnce,
                         help="target date or time column (default: timestamp)")
     issued.add_argument("--model-column", default="model_version", action=_StoreOnce,
                         help="model version column (default: model_version)")
-    issued.add_argument("--unit", required=True, action=_StoreOnce, help="shared unit for actual and limits, such as MW")
+    grouped.add_argument("--group-by", required=True, action=_StoreOnce, metavar="COLUMNS",
+                         help="comma-separated group columns, starting with the operating date column")
+    grouped.add_argument("--id-column", required=True, action=_StoreOnce, metavar="COLUMN",
+                         help="source record key to report for the largest miss in each group")
+    for intervals in (issued, grouped):
+        intervals.add_argument("--unit", required=True, action=_StoreOnce, help="shared unit for actual and limits, such as MW")
     daily = sub.add_parser("summarize-audits", help="write one row per day from existing audit exports")
     daily.add_argument("--day", nargs=3, action="append", required=True, metavar=("DATE", "JSON", "CSV"),
                        help="batch date, audit JSON, and matching misses CSV; repeat for each day")
-    for handoff in (issued, daily):
+    for handoff in (issued, daily, grouped):
         handoff.add_argument("--output", type=Path, required=True, action=_StoreOnce, metavar="FILE",
                              help="write the report to this file")
         handoff.add_argument("--format", choices=("csv", "markdown"), default="csv", action=_StoreOnce,
@@ -774,6 +781,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             review_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
                              args.time_column, args.model_column, args.unit,
                              output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output)
+            return 0
+        if args.command == "summarize-intervals":
+            from .issued_intervals import summarize_intervals
+
+            summarize_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
+                                args.group_by, args.id_column, args.unit, output=args.output,
+                                markdown=args.format == "markdown", overwrite=args.overwrite_output)
             return 0
         if args.command == "summarize-audits":
             from .daily_report import daily_report
