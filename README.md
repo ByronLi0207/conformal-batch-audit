@@ -55,6 +55,7 @@ The strongest window locates all six misses in rows 13–19, counting from 1.
 | Export miss flags and label the strongest window | [Export the flags](docs/details.md#locate-missed-predictions) |
 | Use the audit in Python | [Run the Python example](docs/details.md#from-python) |
 | Compare batches in a browser | [Open the comparison](docs/details.md#compare-batches-in-your-browser) |
+| Check real day-ahead demand forecasts | [New England electricity demand](docs/case-isne.md) |
 
 ## Input format
 

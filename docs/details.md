@@ -46,6 +46,7 @@ conformal-batch-audit check --calibration examples/calibration.csv \
 ## Plan a check for prediction intervals
 
 Provide `y`, `lower`, and `upper` in both CSVs. The bounds must come from the same predictor before conformal calibration. The tool scores each row as `max(lower - y, y - upper)` and uses cutoff `q` to form `[lower - q, upper + q]`.
+The default text report shows `q` in the input units. A negative adjustment shrinks the interval.
 
 Before looking at outcomes, save the output of `plan` with your expected row counts. It checks the window design and converts coverage to a cutoff rank. Add `--closed` to use literal interval containment, including endpoints. The example CSVs contain synthetic load readings.
 
@@ -59,6 +60,7 @@ conformal-batch-audit audit --plan interval-plan.json \
 ```text
 ALERT: Count and clustering p-value upper bound = 0.0018075046 (limit 0.05). Review examples/interval-batch.csv.
 Batch: 4/12 missed (66.7% covered).
+Interval adjustment: 12.0 per side (subtract from lower, add to upper).
 Windows checked: 3, 4 rows.
 Strongest window: rows 5–8, 4 misses (timestamp: 2025-01-15T04:00:00Z to 2025-01-15T07:00:00Z).
 Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.
@@ -149,6 +151,7 @@ conformal-batch-audit check --intervals --closed --coverage 0.9 --windows 3,4 \
 ```text
 ALERT: Count and clustering p-value upper bound = 0.0046807862 (limit 0.05). Review examples/feeder-batch.csv.
 Batch: 4/12 missed (66.7% covered).
+Interval adjustment: 12.0 per side (subtract from lower, add to upper).
 Windows checked: 3, 4 rows.
 Strongest window: rows 5–8, 4 misses (reading_id: F07-20250116-0400 to F07-20250116-0700).
 Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.

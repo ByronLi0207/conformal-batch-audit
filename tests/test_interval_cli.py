@@ -14,6 +14,25 @@ def interval_command(calibration: Path, batch: Path) -> list[str]:
             "--coverage", "0.4", "--windows", "2", "--json"]
 
 
+def test_interval_text_reports_adjustment_without_details(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calibration, batch = tmp_path / "cal.csv", tmp_path / "batch.csv"
+    calibration.write_text("y,lower,upper\n12,10,10\n14,10,10\n", encoding="utf-8")
+    batch.write_text("y,lower,upper\n13,10,10\n", encoding="utf-8")
+
+    command = ["check", "--intervals", "--closed", "--coverage", "0.6",
+               "--calibration", str(calibration), "--batch", str(batch)]
+    adjustment = "Interval adjustment: 4.0 per side (subtract from lower, add to upper)."
+    assert main(command) == 0
+    assert adjustment in capsys.readouterr().out.splitlines()
+
+    assert main([*command, "--details"]) == 0
+    detailed = capsys.readouterr().out
+    assert "Cutoff score: 4.0." in detailed.splitlines()
+    assert adjustment not in detailed
+
+
 def test_interval_audit_matches_containment_and_rank_enumeration(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:

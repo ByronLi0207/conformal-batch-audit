@@ -511,6 +511,8 @@ def print_report(
         metric = "p-value upper bound" if alarm_rule == "product" else "conservative p"
     print(f"{verdict}: {label} {metric} = {shown} (limit {level}). Review {batch}.")
     print(f"Batch: {report['miss_count']}/{plan['batch_size']} missed ({report['coverage']:.1%} covered).")
+    if not details and plan.get("input_format") == "intervals":
+        print(f"Interval adjustment: {report['threshold']} per side (subtract from lower, add to upper).")
     widths = ", ".join(map(str, plan["windows"]))
     unit = "row" if plan["windows"] == [1] else "rows"
     print(f"Windows checked: {widths} {unit}.")
