@@ -54,8 +54,9 @@ The strongest window locates all six misses in rows 13–19, counting from 1.
 | Get exact values and window IDs in JSON | [Read JSON fields](docs/details.md#read-exact-values-in-json) |
 | Export miss flags and label the strongest window | [Export the flags](docs/details.md#locate-missed-predictions) |
 | Use the audit in Python | [Run the Python example](docs/details.md#from-python) |
-| Compare batches in a browser | [Open the comparison](docs/details.md#compare-batches-in-your-browser) |
 | Check real day-ahead demand forecasts | [New England electricity demand](docs/case-isne.md) |
+| Report issued coverage or collect daily audits | [Review issued intervals](docs/details.md#review-issued-intervals), [Summarize daily audits](docs/details.md#summarize-daily-audits) |
+| Compare batches in a browser | [40-row interactive example](docs/details.md#compare-batches-in-your-browser) |
 
 ## Input format
 

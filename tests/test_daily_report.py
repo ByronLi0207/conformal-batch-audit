@@ -1,0 +1,145 @@
+import csv
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from conformal_batch_audit.cli import main
+
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+@pytest.fixture
+def day_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> tuple[Path, Path, Path, Path]:
+    plan = tmp_path / "plan.json"
+    assert main(["plan", "--intervals", "--closed", "--coverage", "0.9", "--n-calibration", "168",
+                 "--batch-size", "24", "--windows", "4,7"]) == 0
+    plan.write_text(capsys.readouterr().out, encoding="utf-8")
+    calibration, batch = (EXAMPLES / f"isne-{name}.csv" for name in ("calibration", "batch"))
+    command = ["audit", "--plan", str(plan), "--calibration", str(calibration), "--json"]
+
+    report, detail = tmp_path / "day.json", tmp_path / "flags #1.csv"
+    assert main([*command, "--batch", str(batch), "--misses-output", str(detail)]) == 1
+    report.write_text(capsys.readouterr().out, encoding="utf-8")
+
+    covered_batch = tmp_path / "covered.csv"
+    with batch.open(encoding="utf-8", newline="") as source:
+        raw = csv.DictReader(source)
+        rows = [dict(row, timestamp=row["timestamp"].replace("-16T", "-17T"), y=row["lower"]) for row in raw]
+    with covered_batch.open("w", encoding="utf-8", newline="") as target:
+        writer = csv.DictWriter(target, fieldnames=["timestamp", "y", "lower", "upper"])
+        writer.writeheader()
+        writer.writerows(rows)
+    covered_report, covered_detail = tmp_path / "covered.json", tmp_path / "covered-detail.csv"
+    assert main([*command, "--batch", str(covered_batch), "--id-column", "timestamp",
+                 "--misses-output", str(covered_detail)]) == 0
+    covered_report.write_text(capsys.readouterr().out, encoding="utf-8")
+    return report, detail, covered_report, covered_detail
+
+
+def test_summarize_audits_csv(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                              day_files: tuple[Path, Path, Path, Path]) -> None:
+    report, detail, covered_report, covered_detail = day_files
+    output = tmp_path / "daily.csv"
+    assert main(["summarize-audits", "--day", "1/17/2024", str(covered_report), str(covered_detail),
+                 "--day", "2024-01-16", str(report), str(detail), "--output", str(output)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "2 days" in lines[0] and "audited" in lines[0].lower()
+    assert str(output) in lines[-1]
+
+    # Forecasts are points. Sort absolute calibration errors independently,
+    # then count containment in the symmetric band after the rank-153 expansion.
+    with (EXAMPLES / "isne-calibration.csv").open(encoding="utf-8", newline="") as file:
+        adjustment = sorted(abs(int(row["y"]) - int(row["lower"])) for row in csv.DictReader(file))[152]
+    with (EXAMPLES / "isne-batch.csv").open(encoding="utf-8", newline="") as file:
+        covered = sum(abs(int(row["y"]) - int(row["lower"])) <= adjustment for row in csv.DictReader(file))
+    assert (adjustment, covered) == (769, 17)
+
+    with output.open(encoding="utf-8-sig", newline="") as file:
+        reader = csv.DictReader(file)
+        rows = list(reader)
+        assert reader.fieldnames == ["Batch date", "Rows", "Audited coverage (%)", "Strongest window start (UTC)",
+                                     "Strongest window end (UTC)", "Detail file", "Target coverage (%)",
+                                     "Cutoff rank", "Windows (rows)"]
+    first, second = rows
+    assert first["Batch date"] == "2024-01-16"
+    assert int(first["Rows"]) == 24
+    assert float(first["Audited coverage (%)"]) == pytest.approx(100 * float(Fraction(covered, 24)), abs=0.01)
+    assert first["Strongest window start (UTC)"] == "2024-01-16T06:00:00Z"
+    assert first["Strongest window end (UTC)"] == "2024-01-16T09:00:00Z"
+    assert first["Detail file"] == "flags #1.csv"
+    assert float(first["Target coverage (%)"]) == 90
+    assert int(first["Cutoff rank"]) == 153
+    assert first["Windows (rows)"] == "4, 7"
+    assert second["Batch date"] == "2024-01-17"
+    assert float(second["Audited coverage (%)"]) == 100
+    assert second["Strongest window start (UTC)"] == second["Strongest window end (UTC)"] == ""
+
+
+def test_summarize_audits_markdown_links_to_detail(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                                    day_files: tuple[Path, Path, Path, Path]) -> None:
+    report, detail, _, _ = day_files
+    output = tmp_path / "daily.md"
+    assert main(["summarize-audits", "--day", "2024/01/16", str(report), str(detail),
+                 "--format", "markdown", "--output", str(output)]) == 0
+    assert "1 day" in capsys.readouterr().out
+    result = output.read_text(encoding="utf-8")
+    assert "Audited coverage (%)" in result
+    assert "[flags #1.csv](flags%20%231.csv)" in result
+
+
+def test_summarize_audits_rejects_a_different_detail_file(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                                         day_files: tuple[Path, Path, Path, Path]) -> None:
+    report, _, _, wrong_detail = day_files
+    output = tmp_path / "daily.csv"
+    with pytest.raises(SystemExit) as error:
+        main(["summarize-audits", "--day", "2024-01-16", str(report), str(wrong_detail), "--output", str(output)])
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"{wrong_detail}: line 2, column 'missed'" in captured.err
+    assert "matching" in captured.err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("date_text, problem", [("2024-02-30", "invalid date"), ("1/16/2024", "duplicate batch date")])
+def test_summarize_audits_validates_day_labels(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                               day_files: tuple[Path, Path, Path, Path],
+                                               date_text: str, problem: str) -> None:
+    report, detail, covered_report, covered_detail = day_files
+    with pytest.raises(SystemExit) as error:
+        main(["summarize-audits", "--day", "2024-01-16", str(report), str(detail),
+              "--day", date_text, str(covered_report), str(covered_detail), "--output", str(tmp_path / "daily.csv")])
+    assert error.value.code == 2
+    assert problem in capsys.readouterr().err
+
+
+def test_summarize_audits_uses_explicit_endpoint_ids_and_converts_offsets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calibration, batch, detail, report, output = (
+        tmp_path / name for name in ("cal.csv", "batch.csv", "flags.csv", "audit.json", "daily.csv")
+    )
+    calibration.write_text("score\n" + "\n".join(str(i) for i in range(1, 10)) + "\n", encoding="utf-8")
+    batch.write_text("score, Delivery Time ,Time,row_number,missed\n" + "".join(
+        f"{score},2026-10-19T{hour:02d}:00:00-07:00,{hour:02d}:00,reading-{hour},n/a\n"
+        for hour, score in enumerate([1, 10, 11, 3, 4], start=13)
+    ), encoding="utf-8")
+    main(["check", "--calibration", str(calibration), "--batch", str(batch), "--coverage", "0.8",
+          "--closed", "--windows", "2", "--json", "--id-column", "delivery time", "--misses-output", str(detail)])
+    report.write_text(capsys.readouterr().out, encoding="utf-8")
+    command = ["summarize-audits", "--day", "2026-10-19", str(report), str(detail), "--output", str(output)]
+    assert main(command) == 0
+    with output.open(encoding="utf-8-sig", newline="") as file:
+        row = next(csv.DictReader(file))
+    assert row["Strongest window start (UTC)"] == "2026-10-19T21:00:00Z"
+    assert row["Strongest window end (UTC)"] == "2026-10-19T22:00:00Z"
+
+    detail.write_text(detail.read_text(encoding="utf-8").replace("T14:00:00-07:00", "T14:15:00-07:00"),
+                      encoding="utf-8")
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as error:
+        main([*command, "--overwrite-output"])
+    assert error.value.code == 2
+    assert f"{detail}: line 3, column 'delivery time': endpoint disagrees with JSON" in capsys.readouterr().err

@@ -157,6 +157,57 @@ Strongest window: rows 5–8, 4 misses (reading_id: F07-20250116-0400 to F07-202
 Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.
 ```
 
+## Review issued intervals
+
+Use `review-intervals` for a retrospective report on the original limits. It counts endpoint hits as covered and uses the limits as supplied. The [synthetic day-ahead load example](../examples/synthetic-dayahead.csv) contains six hours in MW.
+
+```sh
+conformal-batch-audit review-intervals --batch examples/synthetic-dayahead.csv \
+  --actual-column actual_load_mw --lower-column p05_load_mw --upper-column p95_load_mw \
+  --time-column target_hour_utc --unit MW --output issued-review.csv
+```
+
+```text
+Original interval coverage: 50.0% (3/6 covered).
+Outside the interval: 1 below, 2 above.
+Largest miss: 25.5 MW above the upper limit at 2026-10-19T23:00:00Z (model da-v2).
+Unit: MW. Endpoints count as covered. Columns used: actual 'actual_load_mw', lower 'p05_load_mw', upper 'p95_load_mw', time 'target_hour_utc', model 'model_version'.
+Wrote issued-review.csv.
+```
+
+The output keeps every original column and row in order. It adds `Review time`, `Direction`, `Amount outside interval`, and `Unit`. The amount is the distance from the limit crossed, or zero for a covered row. The example's largest miss is `1,275.5 - 1,250 = 25.5 MW`. Ties for the largest miss use the first input row.
+
+With no column options, the expected headers are `y`, `lower`, `upper`, `timestamp`, and `model_version`. Column matching ignores case and surrounding spaces. The actual and both limits must share the stated unit. Use a dot for decimals and quote values with thousands commas. Use an ISO time with an offset for UTC output, or use a date such as `2026-10-19`, `2026/10/19`, or `10/19/2026`. A time without a zone keeps its local clock value.
+
+CSV is UTF-8 with a byte order mark for Excel. Import keys with leading zeros as text to keep the zeros in Excel. Use `--format markdown --output issued-review.md` in place of the CSV output option to put the summary, settings, and row table in one Markdown file. Use `--overwrite-output` to replace a report.
+
+## Summarize daily audits
+
+To share daily results from `audit --json`, give each operating date, JSON report, and matching `--misses-output` file. Use `--id-column` with the timestamp column when you run the audit. Run this example from the repository root with the [New England electricity demand inputs](case-isne.md).
+
+```sh
+conformal-batch-audit plan --intervals --closed --coverage 0.9 \
+  --n-calibration 168 --batch-size 24 --windows 4,7 > isne-plan.json
+conformal-batch-audit audit --plan isne-plan.json --calibration examples/isne-calibration.csv \
+  --batch examples/isne-batch.csv --id-column timestamp --json \
+  --misses-output isne-misses.csv > isne-audit.json
+conformal-batch-audit summarize-audits --day 2024-01-16 isne-audit.json isne-misses.csv \
+  --format markdown --output daily.md
+```
+
+The audit exits with code 1 for this day. The summary command prints the following.
+
+```text
+Summarized 1 day of audited coverage.
+Wrote daily.md.
+```
+
+| Batch date | Rows | Audited coverage (%) | Strongest window start (UTC) | Strongest window end (UTC) | Detail file | Target coverage (%) | Cutoff rank | Windows (rows) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2024-01-16 | 24 | 70.83 | 2024-01-16T06:00:00Z | 2024-01-16T09:00:00Z | isne-misses.csv | 90 | 153 | 4, 7 |
+
+Repeat `--day DATE JSON CSV` for more days. The dates supplied set the row order. Window times require `Z` or a UTC offset and stay blank when no window stands out. Markdown links point to the detail files relative to the report. Use `--output daily.csv` without `--format markdown` for CSV.
+
 ## From Python
 
 ```python

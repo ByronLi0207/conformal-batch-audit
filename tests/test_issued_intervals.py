@@ -1,0 +1,135 @@
+import csv
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from conformal_batch_audit.cli import main
+
+
+HEADER = 'Target Hour,Actual MW,Low MW,High MW,Model Version,Area ID,Direction\n'
+
+
+def review(batch: Path, output: Path, *extra: str) -> int:
+    return main([
+        'review-intervals', '--batch', str(batch), '--output', str(output), '--unit', 'MW',
+        '--actual-column', ' Actual MW ', '--lower-column', 'LOW MW', '--upper-column', 'High MW',
+        '--time-column', 'Target Hour', '--model-column', 'model version', *extra,
+    ])
+
+
+def test_original_coverage_directions_amounts_and_keys(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'handoff.csv'
+    originals = [
+        ['2026-10-19T22:00Z', '1,250.5', '1200', '1250.5', 'v01', '0008', ''],
+        ['10/19/2026 7:05', '1179.75', '1200', '1250', 'v01', '0008', 'Below'],
+        ['2026-10-19T17:00:00-07:00', '1,295.5', '1200', '1250', 'v02', '0008', ''],
+        ['2026/10/20', '1200', '1200', '1250', 'v02', '0009', ''],
+        ['2026-10-20T01:00Z', '1295.5', '1200', '1250', 'v03', '0009', ''],
+    ]
+    headers = [' Target Hour ', ' Actual MW', 'Low MW ', 'High MW', 'Model Version', 'Area ID', 'Direction']
+    with batch.open('w', encoding='utf-8-sig', newline='') as file:
+        writer = csv.writer(file)
+        writer.writerow([])
+        writer.writerow(headers)
+        writer.writerows([originals[0], [], *originals[1:]])
+
+    assert review(batch, output) == 0
+    printed = capsys.readouterr().out.splitlines()
+    # Both endpoint hits count. 1200 - 1179.75 is 20.25, and 1295.5 - 1250 is 45.5.
+    assert printed[:3] == [
+        'Original interval coverage: 40.0% (2/5 covered).',
+        'Outside the interval: 1 below, 2 above.',
+        'Largest miss: 45.5 MW above the upper limit at 2026-10-20T00:00:00Z (model v02).',
+    ]
+    assert printed[-1] == f'Wrote {output}.'
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        header, *rows = csv.reader(file)
+    assert header == [*headers, 'Review time', 'Direction_2', 'Amount outside interval', 'Unit']
+    assert [row[:len(headers)] for row in rows] == originals
+    assert [row[-3] for row in rows] == ['Covered', 'Below lower limit', 'Above upper limit',
+                                          'Covered', 'Above upper limit']
+    assert [Decimal(row[-2]) for row in rows] == list(map(Decimal, ['0', '20.25', '45.5', '0', '45.5']))
+    assert [row[-4] for row in rows] == ['2026-10-19T22:00:00Z', '2026-10-19T07:05:00',
+                                         '2026-10-20T00:00:00Z', '2026-10-20', '2026-10-20T01:00:00Z']
+    assert {row[-1] for row in rows} == {'MW'}
+
+
+def test_markdown_has_summary_and_escapes_original_keys(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'handoff.md'
+    batch.write_text(HEADER + '2026-10-19,1250,1200,1250,v01,A|B,<test>\n', encoding='utf-8')
+
+    assert review(batch, output, '--format', 'markdown') == 0
+    printed = capsys.readouterr().out
+    assert 'Largest miss: none.' in printed
+    assert 'Unit: MW' in printed and 'Endpoints count as covered.' in printed
+    report = output.read_text(encoding='utf-8')
+    assert report.startswith('Original interval coverage: 100.0% (1/1 covered).\n')
+    assert 'Largest miss: none.' in report
+    assert r'A\|B | &lt;test&gt; | 2026-10-19 | Covered | 0 | MW' in report
+
+
+def test_default_columns_and_exact_decimal_distance(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'handoff.csv'
+    batch.write_text('timestamp,y,lower,upper,model_version,station\n'
+                     '10/19/2026 4:15 PM,1.00000000000000000000000000001,0,1,v01,Station №01\n',
+                     encoding='utf-8')
+
+    assert main(['review-intervals', '--batch', str(batch), '--unit', 'm', '--output', str(output)]) == 0
+    assert '0/1 covered' in capsys.readouterr().out
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        row = next(csv.DictReader(file))
+    assert row['station'] == 'Station №01'
+    assert row['Review time'] == '2026-10-19T16:15:00'
+    assert row['Direction'] == 'Above upper limit'
+    assert Decimal(row['Amount outside interval']) == Decimal('1e-29')
+
+
+@pytest.mark.parametrize(('row', 'column', 'fix'), [
+    ('31/10/2026,1200,1200,1250,v01,A,', 'target hour', 'YYYY-MM-DD'),
+    ('2026-10-19,"12,50",1200,1250,v01,A,', 'actual mw', 'thousands grouping'),
+    ('2026-10-19,1200,1300,1250,v01,A,', 'high mw', 'lower limit'),
+    ('2026-10-19,1200,1200,1250,,A,', 'model version', 'enter'),
+])
+def test_invalid_export_does_not_touch_output(tmp_path, capsys, row, column, fix):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'handoff.csv'
+    batch.write_text(HEADER + '\n' + row + '\n', encoding='utf-8')
+    output.write_text('Prior report\n', encoding='utf-8')
+
+    with pytest.raises(SystemExit) as error:
+        review(batch, output, '--overwrite-output')
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert f"{batch}: line 3, column '{column}'" in captured.err
+    assert fix in captured.err
+    assert output.read_text(encoding='utf-8') == 'Prior report\n'
+
+
+def test_output_requires_explicit_overwrite_and_cannot_replace_input(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'handoff.csv'
+    original = HEADER + '2026-10-19,1195,1200,1250,v01,A,\n'
+    batch.write_text(original, encoding='utf-8')
+    output.write_text('Prior report\n', encoding='utf-8')
+
+    with pytest.raises(SystemExit) as error:
+        review(batch, output)
+    assert error.value.code == 2
+    assert '--overwrite-output' in capsys.readouterr().err
+    assert output.read_text(encoding='utf-8') == 'Prior report\n'
+
+    alias = tmp_path / 'alias.csv'
+    alias.symlink_to(batch)
+    with pytest.raises(SystemExit) as error:
+        review(batch, alias, '--overwrite-output')
+    assert error.value.code == 2
+    assert 'matches an input file' in capsys.readouterr().err
+    assert batch.read_text(encoding='utf-8') == original
+
+    assert review(batch, output, '--overwrite-output') == 0
+    assert '5 MW below the lower limit at 2026-10-19' in capsys.readouterr().out

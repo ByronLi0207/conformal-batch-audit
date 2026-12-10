@@ -168,6 +168,7 @@ def _csv_decimal(literal: str, location: str) -> Decimal:
 def _csv_values(
     path: Path, file: TextIO, columns: tuple[str, ...], *,
     records: Optional[_BatchRecords] = None,
+    text_columns: tuple[str, ...] = (),
 ) -> Iterator[tuple[str, tuple[Decimal, ...]]]:
     rows = _csv_rows(path, file, preserve_padding=records is not None and records.preserve_padding)
     header_line, fields, original = next(rows, (1, [], []))
@@ -178,9 +179,9 @@ def _csv_values(
             raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header in "
                              f"columns {positions[name] + 1} and {index + 1}; rename or remove one column")
         positions[name] = index
-    for name in columns:
+    for name in (*columns, *text_columns):
         if name not in positions:
-            raise ValueError(f"{path}: line {header_line}, column {name!r}: missing required column")
+            raise ValueError(f"{path}: line {header_line}, column {name!r}: missing required column; check the header")
     if records is not None:
         records.set_header(path, header_line, original, header)
 
@@ -195,6 +196,9 @@ def _csv_values(
             raise ValueError(f"{location}, column {len(header) + 1}: extra field; quote values with commas")
         values = tuple(_csv_decimal(row[positions[name]], f"{location}, column {name!r}")
                        for name in columns)
+        for name in text_columns:
+            if not row[positions[name]].strip():
+                raise ValueError(f"{location}, column {name!r}: missing value; enter a value for this row")
         if records is not None:
             records.add_row(location, original, values)
         yield location, values
@@ -555,19 +559,16 @@ def print_report(
             print(f"SHA-256 verified for {' and '.join(verified)}.")
 
 
-def _export_headers(fields: list[str], intervals: bool) -> list[str]:
+def _append_headers(fields: list[str], appended: Sequence[str]) -> list[str]:
     used = {name.strip().casefold() for name in fields}
-    appended = ["row_number", "missed"]
-    if intervals:
-        appended.extend(("calibrated_lower", "calibrated_upper", "actual_y"))
     headers = fields.copy()
     for name in appended:
         candidate, number = name, 2
-        while candidate in used:
+        while candidate.casefold() in used:
             candidate = f"{name}_{number}"
             number += 1
         headers.append(candidate)
-        used.add(candidate)
+        used.add(candidate.casefold())
     return headers
 
 
@@ -605,7 +606,10 @@ def _write_misses(
         with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", newline="", delete=False) as file:
             temporary = Path(file.name)
             writer = csv.writer(file)
-            writer.writerow(_export_headers(records.header, intervals))
+            appended = ["row_number", "missed"]
+            if intervals:
+                appended.extend(("calibrated_lower", "calibrated_upper", "actual_y"))
+            writer.writerow(_append_headers(records.header, appended))
             for index, record in enumerate(records.rows, 1):
                 row = [*record.fields, index, "true" if index in misses else "false"]
                 if cutoff is not None:
@@ -742,9 +746,41 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         output = evaluator.add_mutually_exclusive_group()
         output.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
         output.add_argument("--details", action="store_true", help="show diagnostics and verification details")
+    issued = sub.add_parser("review-intervals", help="describe coverage of the intervals that were issued")
+    issued.add_argument("--batch", type=Path, required=True, action=_StoreOnce, help="CSV of issued intervals")
+    issued.add_argument("--actual-column", default="y", action=_StoreOnce, help="actual value column (default: y)")
+    issued.add_argument("--lower-column", default="lower", action=_StoreOnce, help="lower limit column (default: lower)")
+    issued.add_argument("--upper-column", default="upper", action=_StoreOnce, help="upper limit column (default: upper)")
+    issued.add_argument("--time-column", default="timestamp", action=_StoreOnce,
+                        help="target date or time column (default: timestamp)")
+    issued.add_argument("--model-column", default="model_version", action=_StoreOnce,
+                        help="model version column (default: model_version)")
+    issued.add_argument("--unit", required=True, action=_StoreOnce, help="shared unit for actual and limits, such as MW")
+    daily = sub.add_parser("summarize-audits", help="write one row per day from existing audit exports")
+    daily.add_argument("--day", nargs=3, action="append", required=True, metavar=("DATE", "JSON", "CSV"),
+                       help="batch date, audit JSON, and matching misses CSV; repeat for each day")
+    for handoff in (issued, daily):
+        handoff.add_argument("--output", type=Path, required=True, action=_StoreOnce, metavar="FILE",
+                             help="write the report to this file")
+        handoff.add_argument("--format", choices=("csv", "markdown"), default="csv", action=_StoreOnce,
+                             help="report format (default: csv)")
+        handoff.add_argument("--overwrite-output", action="store_true", help="allow replacing the output file")
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "review-intervals":
+            from .issued_intervals import review_intervals
+
+            review_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
+                             args.time_column, args.model_column, args.unit,
+                             output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output)
+            return 0
+        if args.command == "summarize-audits":
+            from .daily_report import daily_report
+
+            daily_report(args.day, output=args.output, markdown=args.format == "markdown",
+                         overwrite=args.overwrite_output)
+            return 0
         if args.calibration is not None and args.batch is not None:
             if args.calibration == args.batch or args.calibration.samefile(args.batch):
                 raise ValueError(f"--calibration {args.calibration} and --batch {args.batch} refer to the same file; "
