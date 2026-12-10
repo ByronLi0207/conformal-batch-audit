@@ -3,7 +3,7 @@ UV_CACHE_DIR ?= $(CURDIR)/.cache/uv
 export UV_CACHE_DIR
 RUN = $(UV) run --locked
 
-.PHONY: all sync test benchmark reference-r figures browser-ui
+.PHONY: all sync test test-core research-check benchmark reference-r figures browser-check browser-ui
 
 all: sync
 	$(RUN) pytest -q
@@ -18,11 +18,7 @@ all: sync
 	$(RUN) python -B -m validation.r4_dependence
 	$(RUN) python -B -m validation.r4_runs
 	$(RUN) python -B -m validation.r5_closed
-	$(RUN) python -B -m validation.r5_power_confirmation
-	$(RUN) python -B -m validation.r5_rank_scan
 	$(RUN) python -B -m validation.r6_closed
-	$(RUN) python -B -m validation.r6_tippett
-	$(RUN) python -B -m validation.r6_pooled_ranks
 	$(RUN) python -B validation/weather.py
 	$(RUN) python -B validation/browser.py
 	$(RUN) python -B validation/benchmark.py --output-dir _build
@@ -30,9 +26,16 @@ all: sync
 sync:
 	$(UV) sync --locked
 
-test: sync
+test:
 	$(RUN) pytest -q
+
+test-core:
+	$(RUN) pytest -q --ignore-glob='tests/test_r[0-9]*.py' --ignore=tests/test_weather.py
+
+browser-check:
 	$(RUN) python -B validation/browser.py --check
+
+research-check:
 	$(RUN) python -B validation/r1_examples.py --check
 	$(RUN) python -B validation/r2_closed.py --check
 	$(RUN) python -B validation/r2_study.py --check
@@ -41,11 +44,7 @@ test: sync
 	$(RUN) python -B -m validation.r4_dependence --check
 	$(RUN) python -B -m validation.r4_runs --check
 	$(RUN) python -B -m validation.r5_closed --check
-	$(RUN) python -B -m validation.r5_power_confirmation --check
-	$(RUN) python -B -m validation.r5_rank_scan --check
 	$(RUN) python -B -m validation.r6_closed --check
-	$(RUN) python -B -m validation.r6_tippett --check
-	$(RUN) python -B -m validation.r6_pooled_ranks --check
 
 browser-ui:
 	$(RUN) --with playwright==1.55.0 python -B validation/browser_ui.py

@@ -69,16 +69,6 @@
         return { local_tail: simplify(best.numerator, best.denominator), window: best.window };
     }
 
-    function parseBits(text, size) {
-        const input = text.trim();
-        const tokens = /^[01]*$/u.test(input) ? Array.from(input) : input.split(/\s*,\s*|\s+/u);
-        if (tokens.some(bit => bit !== "0" && bit !== "1")) {
-            throw new RangeError("Use a binary sequence or separate individual 0 and 1 values with commas or spaces.");
-        }
-        if (tokens.length !== size) throw new RangeError(`Enter exactly ${size} binary values.`);
-        return tokens.map(Number);
-    }
-
     function lookup(table, key) {
         if (Object.prototype.hasOwnProperty.call(table, key)) return table[key];
         const [n, d] = unpack(key);
@@ -133,7 +123,7 @@
         return ` and ${misses} ${unit} across ${width} ${positions} in the strongest window (${interval}).`;
     }
 
-    const api = { atMost, bestWindow, parseBits, evaluate, displayNumber, describeWindow };
+    const api = { atMost, bestWindow, evaluate, displayNumber, describeWindow };
     if (typeof module === "object" && module.exports) module.exports = api;
     else root.conformalAudit = api;
 }(globalThis));

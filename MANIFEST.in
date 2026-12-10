@@ -1,6 +1,8 @@
-include .python-version Makefile uv.lock
-recursive-include docs *.html *.css *.js *.py *.png
+recursive-include docs *.html *.css *.js *.md *.png
+recursive-exclude docs *.py
 recursive-include examples *.json *.csv
 recursive-include paper *.md
-recursive-include validation *.md *.txt *.py *.R *.cjs *.json *.csv *.svg
+exclude .python-version Makefile uv.lock
+prune tests
+prune validation
 global-exclude *.py[cod]

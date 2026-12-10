@@ -28,11 +28,15 @@ _HEX_RATIO = re.compile(r"[+-]?0[xX][0-9a-fA-F]+\s*/\s*0[xX][0-9a-fA-F]+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _ANALYSIS_MODES = ("randomized", "closed")
 _ALARM_RULES = ("product", "count")
+_INPUT_FORMATS = ("score", "intervals")
+_WINDOW_HELP = "comma-separated window lengths (default: 4 and 7, shortened for small batches)"
 
 
 class _AnalysisSettings(NamedTuple):
     analysis_mode: str
     alarm_rule: str
+    input_format: str = "score"
+    coverage: Optional[str] = None
 
 
 def parse_alpha(value: str) -> Fraction:
@@ -148,23 +152,27 @@ def _interval_difference(context: Context, left: Decimal, right: Decimal, locati
                          f"({_INTERVAL_PRECISION} significant digits)") from error
 
 
-def read_intervals(path: Path) -> list[Decimal]:
-    """Read ordered signed distances from outcomes to their base intervals."""
+def _parse_intervals(path: Path, file: TextIO) -> list[Decimal]:
+    """Parse ordered signed distances from outcomes to their base intervals."""
     # Bound the work for extreme exponents while preserving exact score ties.
     context = Context(prec=_INTERVAL_PRECISION, Emin=MIN_EMIN, Emax=MAX_EMAX,
                       traps=[Inexact, InvalidOperation, Overflow])
     scores = []
-    with path.open(encoding="utf-8-sig", newline="") as file:
-        for location, (y, lower, upper) in _csv_values(path, file, _INTERVAL_COLUMNS):
-            if lower > upper:
-                raise ValueError(f"{location}, column 'upper': must be greater than or equal to lower")
-            scores.append(max(_interval_difference(context, lower, y, f"{location}, column 'lower'"),
-                              _interval_difference(context, y, upper, f"{location}, column 'upper'")))
+    for location, (y, lower, upper) in _csv_values(path, file, _INTERVAL_COLUMNS):
+        if lower > upper:
+            raise ValueError(f"{location}, column 'upper': must be greater than or equal to lower")
+        scores.append(max(_interval_difference(context, lower, y, f"{location}, column 'lower'"),
+                          _interval_difference(context, y, upper, f"{location}, column 'upper'")))
     return scores
 
 
-def _read_fingerprinted_scores(
-    path: Path, expected: Optional[str] = None,
+def read_intervals(path: Path) -> list[Decimal]:
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        return _parse_intervals(path, file)
+
+
+def _read_fingerprinted_input(
+    path: Path, input_format: str, expected: Optional[str] = None,
 ) -> tuple[list[Decimal], str]:
     # Verify and parse the same bytes so a replacement during audit cannot
     # cause us to score a different file from the one whose digest we checked.
@@ -172,8 +180,9 @@ def _read_fingerprinted_scores(
     digest = sha256(content).hexdigest()
     if expected is not None and digest != expected:
         raise ValueError(f"{path}: SHA-256 does not match the frozen plan")
+    parse = _parse_intervals if input_format == "intervals" else _parse_scores
     with StringIO(content.decode("utf-8-sig"), newline="") as file:
-        return _parse_scores(path, file), digest
+        return parse(path, file), digest
 
 
 def parse_tie_seed(value: object) -> Optional[int]:
@@ -213,10 +222,11 @@ def _read_frozen_plan(
     data = json.loads(content.decode("utf-8-sig"), object_pairs_hook=_unique_plan_object)
     required = {"n_calibration", "rank", "batch_size", "windows", "alpha"}
     settings_fields = {"analysis_mode", "alarm_rule"}
-    optional = {"tie_seed", "input_sha256"} | settings_fields
+    optional = {"tie_seed", "input_sha256", "input_format", "coverage"} | settings_fields
     if not isinstance(data, dict) or not required <= data.keys() <= required | optional:
         raise ValueError("plan must contain n_calibration, rank, batch_size, windows and alpha. "
-                         "Allowed additional fields are tie_seed, input_sha256, analysis_mode and alarm_rule")
+                         "Allowed additional fields are tie_seed, input_sha256, input_format, coverage, "
+                         "analysis_mode and alarm_rule")
     if not isinstance(data["windows"], list):
         raise ValueError("plan windows must be an array of integers")
     for key in ("n_calibration", "rank", "batch_size"):
@@ -230,12 +240,20 @@ def _read_frozen_plan(
         raise ValueError("plan input_sha256 must contain lowercase SHA-256 strings for calibration and batch")
     tie_seed = parse_tie_seed(data.get("tie_seed"))
     settings = None
-    if settings_fields & data.keys():
+    if (settings_fields | {"input_format", "coverage"}) & data.keys():
         if not settings_fields <= data.keys():
             raise ValueError("plan must specify analysis_mode and alarm_rule together")
         if data["analysis_mode"] not in _ANALYSIS_MODES or data["alarm_rule"] not in _ALARM_RULES:
             raise ValueError("plan analysis_mode must be randomized or closed, and alarm_rule must be product or count")
-        settings = _AnalysisSettings(data["analysis_mode"], data["alarm_rule"])
+        input_format = data.get("input_format", "score")
+        if input_format not in _INPUT_FORMATS:
+            raise ValueError("plan input_format must be score or intervals")
+        coverage = data.get("coverage")
+        if "coverage" in data:
+            rank = math.ceil((data["n_calibration"] + 1) * parse_coverage(coverage))
+            if data["rank"] != rank:
+                raise ValueError("plan coverage does not match the frozen rank")
+        settings = _AnalysisSettings(data["analysis_mode"], data["alarm_rule"], input_format, coverage)
     elif expected_sha256 is not None:
         raise ValueError("plan SHA-256 requires explicit analysis_mode and alarm_rule. Recreate this legacy plan.")
     plan = AuditPlan(data["n_calibration"], data["rank"], data["batch_size"],
@@ -261,6 +279,10 @@ def plan_payload(
         payload["input_sha256"] = input_sha256
     if settings is not None:
         payload.update(analysis_mode=settings.analysis_mode, alarm_rule=settings.alarm_rule)
+        if settings.input_format != "score":
+            payload["input_format"] = settings.input_format
+        if settings.coverage is not None:
+            payload["coverage"] = settings.coverage
     return payload
 
 
@@ -323,13 +345,13 @@ def score_report(
         batch_scores = cast(Sequence[Score], batch)
     audit = ExactAudit(plan)
     tie_seed_used = None
-    strongest_window = None
     exact_size = None
     size_encoding = None
     if closed:
         scored_closed = score_closed_batch(audit, calibration_scores, batch_scores)
         raw_threshold = scored_closed.threshold
         misses = scored_closed.misses
+        stat = audit.evaluate(misses)
         p_values = {"count": scored_closed.p_count, "product_bound": scored_closed.p_product_bound}
         product_p = scored_closed.p_product_bound
         extra = {
@@ -343,7 +365,6 @@ def score_report(
         misses = scored.misses
         tie_seed_used = scored.tie_seed
         stat = audit.evaluate(misses)
-        strongest_window = stat.window if stat.p_scan < 1 else None
         p_values = {
             "count": stat.p_count, "scan": stat.p_scan, "product": stat.p_product,
             "min": stat.p_min, "iid": stat.p_iid,
@@ -366,9 +387,8 @@ def score_report(
         "miss_count": miss_count,
         "miss_positions": [i for i, miss in enumerate(misses, 1) if miss],
         "coverage": (plan.batch_size - miss_count) / plan.batch_size,
+        "strongest_window": stat.window if stat.p_scan < 1 else None,
     }
-    if not closed:
-        report["strongest_window"] = strongest_window
     report["p_values"] = {method: _probability_payload(value) for method, value in p_values.items()}
     if alarm_rule == "product":
         report.update(product_alert=alert, exact_product_size=exact_size)
@@ -383,69 +403,75 @@ def score_report(
     return report
 
 
-def print_report(report: dict) -> None:
+def _format_probability(result: dict) -> str:
+    if "scientific" in result:
+        return result["scientific"]
+    return format(result["value"], ".8g")
+
+
+def print_report(report: dict, batch: Path, *, alert: bool, details: bool = False) -> None:
     plan = report["plan"]
-    print(f"Batch: {report['miss_count']}/{plan['batch_size']} missed "
-          f"({report['coverage']:.1%} covered). Cutoff score {report['threshold']}.")
-    if "plan_sha256" in report:
-        print("The plan matches its recorded SHA-256 fingerprint.")
-    if "input_sha256" in plan:
-        print("Both input files match the frozen SHA-256 fingerprints.")
     alarm_rule = plan.get("alarm_rule", "product")
-    alert = report["alert"] if "alert" in report else report["product_alert"]
     verdict = "ALERT" if alert else "No alert"
     replay = report.get("tie_mode") == "replay"
     closed = report.get("tie_mode") == "closed"
-    decision_type = f"exact {alarm_rule} rule"
-    if alarm_rule == "count":
-        if replay:
-            decision_type = "count rule on recorded tie ordering"
-        elif closed:
-            decision_type = "conservative count rule"
-    elif replay:
-        decision_type = "recorded tie ordering"
-    elif closed:
-        decision_type = "conservative product upper bound"
-    print(f"{verdict} at alpha={plan['alpha']} ({decision_type}).")
-    alpha = parse_alpha(plan["alpha"])
     decision_method = "product_bound" if closed and alarm_rule == "product" else alarm_rule
-    labels = {"iid": "iid (comparison only)", "product_bound": "product upper bound"}
-    for method, result in report["p_values"].items():
-        shown = result.get("scientific")
-        if shown is None:
-            shown = format(result["value"], ".8g")
-        if method == decision_method:
-            rounded = Fraction(Decimal(shown))
-            changed_decision = (rounded <= alpha) != alert
-            changed_equality = (rounded == alpha) != (result["exact"] == plan["alpha"])
-            if changed_decision or changed_equality:
-                shown = f"{result['exact']} (exact)"
-        label = labels.get(method, method)
-        if "alarm_rule" in plan and method not in (decision_method, "iid"):
-            label += " (diagnostic)"
-        print(f"  {label:<22} p = {shown}")
+    decision = report["p_values"][decision_method]
+    shown = _format_probability(decision)
+    alpha = parse_alpha(plan["alpha"])
+    level = _format_probability(_probability_payload(alpha))
+    if Fraction(Decimal(level)) != alpha:
+        level = plan["alpha"]
+    rounded = Fraction(Decimal(shown))
+    if ((rounded <= alpha) != alert or
+            (rounded == alpha) != (decision["exact"] == plan["alpha"])):
+        shown = f"{decision['exact']} (exact)"
+    label = "Miss count" if alarm_rule == "count" else "Count and clustering"
+    metric = "p"
     if closed:
-        ties = report["tied_audit_count"]
-        scores = "score" if ties == 1 else "scores"
-        print(f"{ties} {scores} equal to the cutoff counted as covered. "
-              f"Calibration: {report['calibration_method']}.")
-        print("Scope: one predeclared batch under joint score exchangeability.")
-        return
+        metric = "p-value upper bound" if alarm_rule == "product" else "conservative p"
+    print(f"{verdict}: {label} {metric} = {shown} (limit {level}). Review {batch}.")
+    print(f"Batch: {report['miss_count']}/{plan['batch_size']} missed ({report['coverage']:.1%} covered).")
+    widths = ", ".join(map(str, plan["windows"]))
+    unit = "row" if plan["windows"] == [1] else "rows"
+    print(f"Windows checked: {widths} {unit}.")
     if report["strongest_window"] is None:
-        print("A scan p-value of 1 leaves window location uninformative.")
+        print("No window stands out for clustering.")
     else:
         start, end, misses = report["strongest_window"]
-        print(f"Strongest descriptive window: rows {start}–{end}, {misses} misses.")
-    if report["tie_seed_used"] is not None:
-        print(f"Tie replay code: {report['tie_seed_used']}")
+        noun = "miss" if misses == 1 else "misses"
+        print(f"Strongest window: rows {start}–{end}, {misses} {noun}.")
     if replay:
-        print("Replay only. This fixed tie code carries no fresh-draw false-alarm guarantee.")
+        print("Scope: replay only. The fresh-draw false-alarm guarantee does not apply.")
     else:
-        print("Scope: one predeclared batch under joint score exchangeability with "
-              "independent tie randomization.")
+        ties = "Cutoff ties count as covered." if closed else "Cutoff ties are broken at random."
+        print(f"Scope: one batch fixed in advance, with exchangeable scores. {ties}")
+    if details:
+        print(f"Cutoff score: {report['threshold']}.")
+        labels = {"iid": "iid (comparison only)", "product_bound": "product upper bound"}
+        for method, result in report["p_values"].items():
+            if method != decision_method:
+                detail = labels.get(method, f"{method} (diagnostic)")
+                print(f"  {detail:<22} p = {_format_probability(result)}")
+        if closed:
+            ties = report["tied_audit_count"]
+            scores = "score" if ties == 1 else "scores"
+            print(f"{ties} {scores} equal to the cutoff counted as covered. "
+                  f"Calibration: {report['calibration_method']}.")
+        if report["tie_seed_used"] is not None:
+            print(f"Tie replay code: {report['tie_seed_used']}")
+        verified = []
+        if "plan_sha256" in report:
+            verified.append("the saved plan")
+        if "input_sha256" in plan:
+            verified.append("both input files")
+        if verified:
+            print(f"SHA-256 verified for {' and '.join(verified)}.")
 
 
 def parse_coverage(value: str) -> Fraction:
+    if not isinstance(value, str):
+        raise ValueError("coverage must be a decimal string such as 0.9")
     try:
         coverage = Fraction(Decimal(value.strip()))
     except (InvalidOperation, OverflowError, ValueError) as error:
@@ -456,11 +482,19 @@ def parse_coverage(value: str) -> Fraction:
 
 
 def default_windows(batch_size: int) -> tuple[int, ...]:
-    """Choose the only window for a singleton, or widths based on batch length."""
-    if batch_size == 1:
-        return (1,)
-    widths = {max(2, round(batch_size / 10)), max(3, round(batch_size / 5))}
-    return tuple(sorted(width for width in widths if width <= batch_size))
+    """Choose short fixed widths, avoiding whole-batch scans when possible."""
+    if batch_size <= 2:
+        return (batch_size,)
+    return tuple(sorted({min(width, batch_size - 1) for width in (4, 7)}))
+
+
+def parse_windows(value: Optional[str]) -> Optional[tuple[int, ...]]:
+    if value is None:
+        return None
+    try:
+        return tuple(int(width) for width in value.split(","))
+    except ValueError as error:
+        raise ValueError("windows must be comma-separated integers") from error
 
 
 def direct_plan(n_calibration: int, batch_size: int, coverage: Fraction,
@@ -481,9 +515,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     design = sub.add_parser("plan", help="check the workspace and write a frozen audit design")
     design.add_argument("--n-calibration", type=int, required=True)
-    design.add_argument("--rank", type=int, required=True)
+    cutoff = design.add_mutually_exclusive_group(required=True)
+    cutoff.add_argument("--rank", type=int, help="one-based calibration cutoff rank")
+    cutoff.add_argument("--coverage", help="target coverage used to choose the cutoff rank, such as 0.9")
     design.add_argument("--batch-size", type=int, required=True)
-    design.add_argument("--windows", required=True, help="comma-separated window lengths")
+    design.add_argument("--windows", help=_WINDOW_HELP)
+    design.add_argument("--intervals", action="store_true", help="freeze y, lower and upper as the CSV format")
     design.add_argument("--alpha", default="0.05")
     design.add_argument("--tie-seed", help="optional hexadecimal code for replaying tied scores")
     design.add_argument("--closed", action="store_true", help="freeze closed endpoints for cutoff ties")
@@ -491,14 +528,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="freeze the statistic that decides the alert (default: product)")
     design.add_argument("--calibration", type=Path, help="bind this exact calibration CSV to the plan")
     design.add_argument("--batch", type=Path, help="bind this exact ordered batch CSV to the plan")
-    audit = sub.add_parser("audit", help="evaluate ordered score rows under a saved plan")
+    audit = sub.add_parser("audit", help="evaluate ordered score or interval rows under a saved plan")
     audit.add_argument("--plan", type=Path, required=True)
     audit.add_argument("--plan-sha256", help="verify a separately recorded SHA-256 of the exact plan bytes")
     audit.add_argument("--calibration", type=Path, required=True)
     audit.add_argument("--batch", type=Path, required=True)
     audit.add_argument("--closed", action="store_true",
                        help="cover cutoff ties in a legacy plan without frozen analysis settings")
-    audit.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
     quick = sub.add_parser("check", help="audit one batch from two CSV files, without a plan file")
     quick.add_argument("--calibration", type=Path, required=True)
     quick.add_argument("--batch", type=Path, required=True)
@@ -506,41 +542,38 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                        help="read y, lower and upper columns in both files instead of score")
     quick.add_argument("--coverage", required=True,
                        help="target coverage of the prediction sets, such as 0.9")
-    quick.add_argument("--windows", help="comma-separated window lengths "
-                       "(default: about a tenth and a fifth of the batch)")
+    quick.add_argument("--windows", help=_WINDOW_HELP)
     quick.add_argument("--alpha", default="0.05")
-    quick.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
+    quick.add_argument("--closed", action="store_true", help="count cutoff ties as covered")
+    quick.add_argument("--tie-seed", help="optional hexadecimal code for replaying tied scores")
+    for evaluator in (audit, quick):
+        output = evaluator.add_mutually_exclusive_group()
+        output.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
+        output.add_argument("--details", action="store_true", help="show diagnostics and verification details")
     args = parser.parse_args(argv)
 
     try:
         if args.command == "check":
             read_input = read_intervals if args.intervals else read_scores
             calibration, batch = read_input(args.calibration), read_input(args.batch)
-            windows = None
-            if args.windows is not None:
-                try:
-                    windows = tuple(int(width) for width in args.windows.split(","))
-                except ValueError as error:
-                    raise ValueError("windows must be comma-separated integers") from error
-            plan = direct_plan(len(calibration), len(batch), parse_coverage(args.coverage), windows)
+            plan = direct_plan(len(calibration), len(batch), parse_coverage(args.coverage),
+                               parse_windows(args.windows))
             preflight_plan(plan)
-            report = score_report(plan, parse_alpha(args.alpha), None, calibration, batch,
-                                  settings=_AnalysisSettings("randomized", "product"))
-            if args.json:
-                print(json.dumps(report, indent=2, allow_nan=False))
+            settings = _AnalysisSettings("closed" if args.closed else "randomized", "product",
+                                         "intervals" if args.intervals else "score", args.coverage.strip())
+            report = score_report(plan, parse_alpha(args.alpha), parse_tie_seed(args.tie_seed),
+                                  calibration, batch, settings=settings)
+        elif args.command == "plan":
+            windows = parse_windows(args.windows) or default_windows(args.batch_size)
+            if args.coverage is None:
+                plan = AuditPlan(args.n_calibration, args.rank, args.batch_size, windows)
             else:
-                print_report(report)
-            return 0
-
-        if args.command == "plan":
-            try:
-                windows = tuple(int(width) for width in args.windows.split(","))
-            except ValueError as error:
-                raise ValueError("windows must be comma-separated integers") from error
-            plan = AuditPlan(args.n_calibration, args.rank, args.batch_size, windows)
+                plan = direct_plan(args.n_calibration, args.batch_size, parse_coverage(args.coverage), windows)
             tie_seed = parse_tie_seed(args.tie_seed)
             alpha = parse_alpha(args.alpha)
-            settings = _AnalysisSettings("closed" if args.closed else "randomized", args.alarm_rule)
+            input_format = "intervals" if args.intervals else "score"
+            settings = _AnalysisSettings("closed" if args.closed else "randomized", args.alarm_rule, input_format,
+                                         args.coverage.strip() if args.coverage is not None else None)
             if args.closed and tie_seed is not None:
                 raise ValueError("--closed cannot be used with a fixed tie_seed")
             if (args.calibration is None) != (args.batch is None):
@@ -548,35 +581,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             preflight_plan(plan)
             digests = None
             if args.calibration is not None:
-                calibration, cal_digest = _read_fingerprinted_scores(args.calibration)
-                batch, batch_digest = _read_fingerprinted_scores(args.batch)
+                calibration, cal_digest = _read_fingerprinted_input(args.calibration, input_format)
+                batch, batch_digest = _read_fingerprinted_input(args.batch, input_format)
                 _check_input_sizes(plan, len(calibration), len(batch))
                 digests = {"calibration": cal_digest, "batch": batch_digest}
             print(json.dumps(plan_payload(plan, alpha, tie_seed, digests, settings=settings), indent=2))
             return 0
-
-        expected_sha256 = None
-        if args.plan_sha256 is not None:
-            expected_sha256 = args.plan_sha256.lower()
-            if not _SHA256.fullmatch(expected_sha256):
-                raise ValueError("plan SHA-256 must be a 64-digit hexadecimal fingerprint")
-        plan, alpha, tie_seed, digests, settings = _read_frozen_plan(args.plan, expected_sha256)
-        if digests is None:
-            calibration, batch = read_scores(args.calibration), read_scores(args.batch)
         else:
-            calibration, _ = _read_fingerprinted_scores(args.calibration, digests["calibration"])
-            batch, _ = _read_fingerprinted_scores(args.batch, digests["batch"])
-        report = score_report(
-            plan, alpha, tie_seed, calibration, batch, closed=args.closed, input_sha256=digests,
-            settings=settings,
-        )
-        if expected_sha256 is not None:
-            report["plan_sha256"] = expected_sha256
+            expected_sha256 = None
+            if args.plan_sha256 is not None:
+                expected_sha256 = args.plan_sha256.lower()
+                if not _SHA256.fullmatch(expected_sha256):
+                    raise ValueError("plan SHA-256 must be a 64-digit hexadecimal fingerprint")
+            plan, alpha, tie_seed, digests, settings = _read_frozen_plan(args.plan, expected_sha256)
+            input_format = settings.input_format if settings is not None else "score"
+            if digests is None:
+                read_input = read_intervals if input_format == "intervals" else read_scores
+                calibration, batch = read_input(args.calibration), read_input(args.batch)
+            else:
+                calibration, _ = _read_fingerprinted_input(args.calibration, input_format, digests["calibration"])
+                batch, _ = _read_fingerprinted_input(args.batch, input_format, digests["batch"])
+            report = score_report(plan, alpha, tie_seed, calibration, batch,
+                                  closed=args.closed, input_sha256=digests, settings=settings)
+            if expected_sha256 is not None:
+                report["plan_sha256"] = expected_sha256
+        alert = report["alert"] if "alert" in report else report["product_alert"]
         if args.json:
             print(json.dumps(report, indent=2, allow_nan=False))
         else:
-            print_report(report)
-        return 0
+            print_report(report, args.batch, alert=alert, details=args.details)
+        return int(alert)
     except (ValueError, TypeError, OSError, csv.Error) as error:
         parser.error(str(error))
     return 2

@@ -1,21 +1,17 @@
 """Compare a score-rank scan and miss diagnostics at the same exact size."""
 
-import argparse
 from collections import Counter
 from fractions import Fraction
 from itertools import combinations, permutations
-import json
 from math import comb, factorial
-from pathlib import Path
 from typing import Iterable, Sequence
 
 from conformal_batch_audit import AuditPlan, ExactAudit
 
-from .r2_study import ZERO, attained_size, matched_boundary, percent, table_row
-from .r3_power import describe_plan, exact_shift_power, translated_indices
+from .r2_study import ZERO, attained_size, matched_boundary
+from .r3_power import exact_shift_power, translated_indices
 
 
-HERE = Path(__file__).resolve().parent
 PLAN = AuditPlan(19, 18, 8, (2, 3))
 ALPHA = Fraction(1, 20)
 ROOT_DEGREE = 3
@@ -26,14 +22,6 @@ LAYOUTS = {
     "dispersed": ((1, 1, 1, 1), 1),
 }
 GLOBAL = {"global": ((PLAN.batch_size,), 0)}
-LABELS = {
-    "null": "Null",
-    "contiguous": "One block of four",
-    "interrupted": "Two blocks of two, gap of one",
-    "separated": "Two blocks of two, gap of three",
-    "dispersed": "Four single positions, gaps of one",
-    "global": "All eight positions shifted",
-}
 
 
 def rank_sum_tails(size: int, width: int) -> dict[int, Fraction]:
@@ -139,52 +127,3 @@ def comparison() -> dict:
         "rank_scan_boundary_randomization": boundary[1],
         "power": power,
     }
-
-
-def render(data: dict) -> str:
-    alpha = percent(data["target_size"], 0)
-    table = "\n".join((
-        table_row("Layout", ["Product", "Count", "Score-rank scan"]),
-        table_row("---", ["---:"] * 3),
-        *(table_row(LABELS[name], [percent(value) for value in tests.values()])
-          for name, tests in data["power"].items()),
-    ))
-    return f"""# Exact power of a score-rank scan
-
-The design uses {describe_plan(PLAN)}. Assign ranks from least to greatest and keep each rank at its original audit position. At each planned window the scan computes the upper tail of the sum of ranks sampled uniformly without replacement. It takes the smallest such tail across the windows. The null of jointly exchangeable continuous scores gives a uniform distribution over all {data['permutations_enumerated']:,} audit-rank permutations. Their exact distribution accounts for overlapping windows.
-
-Use a single boundary on the minimum local tail. The rank scan rejects below `{data['rank_scan_raw_cutoff']}` and rejects at equality with probability `{data['rank_scan_boundary_randomization']}`. This gives exact marginal size {alpha}, the same as the product and count comparisons with their own randomized boundaries.
-
-Base and calibration scores are independent uniforms. In each alternative, affected audit scores are replaced with their degree-{data['root_degree']} roots. Each layout is uniformly translated over the starts for which it fits. The four localized layouts shift the same number of scores. The global layout shifts all audit scores and preserves their within-batch ranks.
-
-For exact rank power, take minus the logarithm of each score. Its distribution is exponential with rate 1 for background and rate {data['root_degree']} for a shifted score. For a labeled descending score order, multiply the rate of the next row divided by the sum of the remaining rates. Enumerate orders, average their masses over the declared translations and sum the masses weighted by the randomized decision. Product and count power use the exact beta integration of the binary miss words. [Miss-word integration](r3_power.md#exact-power-with-nonlinear-score-shifts)
-
-{table}
-
-A monotone shift of every audit score leaves the ranks unchanged, so rank-scan power equals its size in the global case. Product and count use the calibration cutoff and can detect that shift. The localized rows describe the stated nonlinear score model and small design.
-
-[Exact fractions and design](r5_rank_scan.json)
-
-Run `uv run --locked python -B -m validation.r5_rank_scan` to regenerate, or append `--check` for a read-only comparison.
-"""
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="compare artifacts without writing")
-    options = parser.parse_args()
-    data = comparison()
-    for name, contents in (("r5_rank_scan.json", json.dumps(data, default=str, indent=2) + "\n"),
-                           ("r5_rank_scan.md", render(data))):
-        path = HERE / name
-        if options.check:
-            if not path.is_file() or path.read_text(encoding="utf-8") != contents:
-                parser.exit(1, f"stale study output {name}\n")
-        else:
-            path.write_text(contents, encoding="utf-8")
-    print("R5 score-rank scan artifacts match." if options.check
-          else "Wrote R5 score-rank scan artifacts.")
-
-
-if __name__ == "__main__":
-    main()

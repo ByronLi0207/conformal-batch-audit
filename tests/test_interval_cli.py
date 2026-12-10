@@ -72,6 +72,74 @@ def test_interval_scores_keep_decimal_differences_near_the_cutoff(
 
 
 @pytest.mark.parametrize(
+    "tie_options,tie_mode,misses",
+    [("--closed", "closed", []), ("--tie-seed 0x14", "replay", [12])],
+)
+def test_interval_check_and_planned_audit_agree_at_the_cutoff(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    tie_options: str, tie_mode: str, misses: list[int],
+) -> None:
+    calibration, batch = tmp_path / "cal.csv", tmp_path / "batch.csv"
+    for path, rows in ((calibration, 9), (batch, 12)):
+        path.write_text("y,lower,upper\n" + "10,0,10\n" * rows, encoding="utf-8")
+    design = ["--coverage", "0.9", "--windows", "3,4", *tie_options.split()]
+    files = ["--calibration", str(calibration), "--batch", str(batch), "--json"]
+
+    assert main(["plan", "--intervals", "--n-calibration", "9", "--batch-size", "12", *design]) == 0
+    payload = capsys.readouterr().out
+    plan = json.loads(payload)
+    assert plan["rank"] == 9
+    assert plan["coverage"] == "0.9"
+    assert plan["windows"] == [3, 4]
+    assert plan["input_format"] == "intervals"
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(payload, encoding="utf-8")
+
+    assert main(["audit", "--plan", str(plan_path), *files]) == 0
+    planned = json.loads(capsys.readouterr().out)
+    assert main(["check", "--intervals", *design, *files]) == 0
+    checked = json.loads(capsys.readouterr().out)
+    for report in (planned, checked):
+        assert report["threshold"] == 0
+        assert report["miss_positions"] == misses
+        assert report["tie_mode"] == tie_mode
+        assert report["alert"] is False
+        assert report["exact_alarm_size"] is None
+    assert planned["p_values"] == checked["p_values"]
+
+
+def test_interval_plan_binding_matches_bytes_and_alert_exits_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calibration, batch = tmp_path / "cal.csv", tmp_path / "batch.csv"
+    calibration.write_text("y,lower,upper\n" + "10,0,10\n" * 9, encoding="utf-8")
+    batch.write_text("y,lower,upper\n" + "11,0,10\n" * 12, encoding="utf-8")
+    design = ["--intervals", "--closed", "--coverage", "0.9", "--windows", "3,4"]
+    files = ["--calibration", str(calibration), "--batch", str(batch)]
+    assert main(["plan", "--n-calibration", "9", "--batch-size", "12", *design, *files]) == 0
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(capsys.readouterr().out, encoding="utf-8")
+    audit = ["audit", "--plan", str(plan_path), *files, "--json"]
+
+    assert main(audit) == 1
+    planned = json.loads(capsys.readouterr().out)
+    assert planned["miss_count"] == 12
+    assert planned["alert"] is True
+    assert main(["check", *design, *files]) == 1
+    assert "ALERT" in capsys.readouterr().out
+
+    # The added newline leaves the interval values unchanged but changes the file bytes.
+    with batch.open("a", encoding="utf-8") as file:
+        file.write("\n")
+    with pytest.raises(SystemExit) as error:
+        main(audit)
+    output = capsys.readouterr()
+    assert error.value.code == 2
+    assert output.out == ""
+    assert f"{batch}: SHA-256 does not match the frozen plan" in output.err
+
+
+@pytest.mark.parametrize(
     "csv_text,location,message",
     [
         ("\nY,Lower\n3,1\n", "line 2, column 'upper'", "missing required column"),

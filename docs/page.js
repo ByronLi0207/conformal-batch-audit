@@ -16,7 +16,7 @@
         ["product", "Exact product"], ["min", "Exact minimum"], ["count", "Count only"],
         ["scan", "Scan only"], ["iid", "Naive binomial"],
     ];
-    const presets = { ...data.fixtures, covered: Array(batch_size).fill(0) };
+    const presets = data.fixtures;
     const referenceRows = ["dispersed", "clustered"].map(key => ({
         key,
         label: key === "dispersed" ? "Dispersed misses" : "Clustered misses",
@@ -33,12 +33,6 @@
     const preset = byId("batch-preset");
     const position = byId("position");
     const miss = byId("miss");
-    const pasteDetails = byId("sequence-input");
-    const pasteSummary = pasteDetails.querySelector("summary");
-    const sequence = byId("sequence");
-    const pasteError = byId("paste-error");
-    const pasteConflict = byId("paste-conflict");
-    const pasteSubmit = byId("paste-submit");
     const chart = byId("audit-chart");
     const plot = byId("chart-plot");
     position.max = batch_size;
@@ -46,8 +40,6 @@
     let bits = data.fixtures.clustered.slice();
     let evaluation = audit.evaluate(bits, data);
     let chartWidth = 0;
-    let draftPending = false;
-    let draftBase = "";
 
     function svgElement(parent, tag, attributes, label) {
         const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -67,7 +59,7 @@
         const selected = preset.value;
         const chartRows = referenceRows.some(row => row.key === selected) ? referenceRows
             : [...referenceRows, {
-                key: selected, label: selected === "covered" ? "All covered" : "Edited batch",
+                key: selected, label: "Edited batch",
                 bits, p: evaluation.p_product,
             }];
         const rows = chartRows.map((_, i) => (narrow ? 46 : 43) + i * (narrow ? 58 : 53));
@@ -161,17 +153,6 @@
         drawChart();
     }
 
-    function syncPastePanel() {
-        const current = bits.join("");
-        if (!draftPending) {
-            draftBase = current;
-            sequence.value = current;
-        }
-        const stale = draftPending && draftBase !== current;
-        pasteConflict.hidden = !stale;
-        pasteSubmit.textContent = stale ? "Replace chart with draft" : "Apply sequence";
-    }
-
     function render() {
         evaluation = audit.evaluate(bits, data);
         preset.value = Object.keys(presets).find(key => bits.every((bit, i) => bit === presets[key][i])) || "custom";
@@ -186,7 +167,6 @@
         const decision = evaluation.flag ? "flags" : "does not flag";
         result.textContent = "The product test " + decision + " at " + percent(alpha) + " with " + coverage +
             " coverage" + audit.describeWindow(evaluation);
-        syncPastePanel();
         updatePosition();
     }
 
@@ -207,31 +187,6 @@
         toggleMiss();
     });
     miss.addEventListener("change", toggleMiss);
-    function clearPasteError() {
-        sequence.removeAttribute("aria-invalid");
-        pasteError.hidden = true;
-    }
-    sequence.addEventListener("input", () => {
-        draftPending = true;
-        clearPasteError();
-        syncPastePanel();
-    });
-    byId("paste-form").addEventListener("submit", event => {
-        event.preventDefault();
-        try {
-            bits = audit.parseBits(sequence.value, batch_size);
-            draftPending = false;
-            clearPasteError();
-            render();
-            pasteDetails.open = false;
-            pasteSummary.focus();
-        } catch (error) {
-            pasteError.textContent = error.message;
-            pasteError.hidden = false;
-            sequence.setAttribute("aria-invalid", "true");
-            sequence.focus();
-        }
-    });
 
     for (const [key, label] of methods) {
         const row = byId("null-rates").insertRow();

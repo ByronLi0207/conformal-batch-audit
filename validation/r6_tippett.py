@@ -1,28 +1,22 @@
 """Integrate a randomized-component Tippett rule without simulation."""
 
-import argparse
 from fractions import Fraction
-import json
 from math import isqrt
-from pathlib import Path
 from typing import Sequence
 
 from conformal_batch_audit import AuditPlan, ExactAudit
 
-from .r2_study import ONE, ZERO, bit_word, pvalue_mass, rejection_chance, table_row
+from .r2_study import ONE, ZERO, bit_word, pvalue_mass, rejection_chance
 
 
-HERE = Path(__file__).resolve().parent
 PLAN = AuditPlan(39, 36, 40, (4, 7))
 ALPHA = Fraction(1, 20)
 SCALE = 10 ** 40
 PATTERNS = (
-    ("contiguous", "One contiguous run", 1, 0),
-    ("interrupted", "Two balanced runs, one intervening nonmiss", 2, 1),
-    ("separated", "Two balanced runs, up to eight intervening nonmisses", 2, 8),
+    ("contiguous", 1, 0),
+    ("interrupted", 2, 1),
+    ("separated", 2, 8),
 )
-LABELS = {name: label for name, label, _, _ in PATTERNS}
-LABELS["null"] = "Null"
 
 
 def cutoff_bracket(alpha: Fraction) -> tuple[Fraction, Fraction]:
@@ -76,7 +70,7 @@ def comparison() -> dict:
     product = audit.boundary("product", ALPHA)
     minimum = audit.boundary("min", ALPHA)
     power = {"null": {"product": ALPHA, "minimum": ALPHA, "tippett": (ALPHA, ALPHA)}}
-    for name, _, runs, gap in PATTERNS:
+    for name, runs, gap in PATTERNS:
         product_power = minimum_power = tippett_lower = tippett_upper = ZERO
         for k, mass in enumerate(count_mass):
             observed = audit.evaluate(pattern_word(PLAN.batch_size, k, runs, gap))
@@ -92,83 +86,3 @@ def comparison() -> dict:
             "alpha": ALPHA, "tippett_cutoff_bracket": (lower, upper),
             "tippett_null_size_bracket": (null_lower, null_upper),
             "power": power}
-
-
-def percent_5(rate: Fraction) -> str:
-    """Round a rational percentage to five places without a float conversion."""
-    places = 10 ** 5
-    whole, fractional = divmod(round(100 * places * rate), places)
-    return f"{whole}.{fractional:05d}%"
-
-
-def render(data: dict) -> str:
-    cutoff = data["tippett_cutoff_bracket"]
-    rows = [
-        "# Randomized-component Tippett comparison",
-        "",
-        "Use the original 40-position design and the same count-preserving alternatives. The null "
-        "beta-binomial miss count is retained in each alternative. Conditional on that count, put "
-        "the misses in the declared layout with the gap shortened when required.",
-        "",
-        "For an observed count $k$, draw a uniform value on the interval from the strict count "
-        "upper tail to the inclusive count upper tail. For the observed scan statistic draw "
-        "another uniform value on the interval from its strict to its inclusive conditional "
-        "tail. The two auxiliary random draws are independent. Under the null the conditional "
-        "scan draw is uniform on [0, 1] at every count and is independent of the count draw "
-        "given that count. Its conditional law is constant in the count, so the two randomized "
-        "tails are independent uniforms marginally.",
-        "",
-        "The Tippett rule rejects when their minimum is at or below $1 - \\sqrt{1-\\alpha}$. "
-        f"Here that boundary is approximately {float(cutoff[1]):.12f}. The ordinary discrete "
-        "count and scan p-values require their discrete joint calibration. "
-        "[Independent-p-value combination](https://doi.org/10.1002/hbm.23115)",
-        "",
-        "For a given word the two rejection chances are the fractions of the respective "
-        "uniform intervals below the boundary. Combine them by the probability of their union "
-        "and integrate against the same beta-binomial law. A rational bracket for the square "
-        "root gives rigorous outward bounds on the Tippett results. The product and minimum "
-        "rules randomize only on their joint-test boundary. All three rules have exactly 5% "
-        "marginal null size and no power estimate uses Monte Carlo sampling.",
-        "",
-        table_row("Layout", ["Product", "Minimum", "Randomized Tippett"]),
-        table_row("---", ["---:"] * 3),
-    ]
-    for name, estimates in data["power"].items():
-        lower, upper = estimates["tippett"]
-        lower_text, upper_text = percent_5(lower), percent_5(upper)
-        if lower_text != upper_text:
-            raise ArithmeticError("displayed precision exceeds the bound")
-        rows.append(table_row(LABELS[name], [percent_5(estimates["product"]),
-                                            percent_5(estimates["minimum"]), lower_text]))
-    rows.extend((
-        "",
-        "Tippett gains when misses fall in a single run or an interrupted run in this design. "
-        "The product gains in the wider separation case. The ranking depends on the layout.",
-        "",
-        "[Exact fractions and Tippett brackets](r6_tippett.json) · [Original count-preserving layouts](r2_study.md#exact-count-preserving-clusters)",
-        "",
-        "Run `uv run --locked python -B -m validation.r6_tippett` to regenerate, or append `--check`.",
-        "",
-    ))
-    return "\n".join(rows)
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="compare artifacts without writing")
-    args = parser.parse_args()
-    data = comparison()
-    outputs = (("r6_tippett.json", json.dumps(data, indent=2, default=str) + "\n"),
-               ("r6_tippett.md", render(data)))
-    for name, contents in outputs:
-        path = HERE / name
-        if args.check:
-            if not path.is_file() or path.read_text(encoding="utf-8") != contents:
-                parser.exit(1, f"stale study output {name}\n")
-        else:
-            path.write_text(contents, encoding="utf-8")
-    print("R6 randomized Tippett artifacts match." if args.check else "Wrote R6 randomized Tippett artifacts.")
-
-
-if __name__ == "__main__":
-    main()

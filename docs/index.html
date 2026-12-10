@@ -15,7 +15,7 @@
 <nav class="topbar" aria-label="Article sections">
     <div>
         <a class="name" href="#title">Conformal Batch Audit</a>
-        <a href="#method">Method</a>
+        <a href="https://github.com/ByronLi0207/conformal-batch-audit/blob/main/paper/method.md">Derivation</a>
         <a href="#validation">Validation</a>
         <a href="#reproduce">Install</a>
         <a href="#references">References</a>
@@ -34,7 +34,6 @@
                 <select id="batch-preset">
                     <option value="clustered" selected>Clustered</option>
                     <option value="dispersed">Dispersed</option>
-                    <option value="covered">All covered</option>
                     <option value="custom" disabled>Edited batch</option>
                 </select>
             </label>
@@ -63,88 +62,8 @@
         <noscript><p class="readout">Enable JavaScript to calculate the audit.</p></noscript>
         <figcaption id="batch-caption">
             Figure 1. Blue ticks mark misses. The bracket shows the strongest window when the scan p-value is below 1. The cutoff is rank 36 of 39 and the scan widths are 4 and 7.
-            <span class="figure-source"><a href="audit-data.js">Exact browser data</a></span>
         </figcaption>
     </figure>
-
-    <details id="sequence-input">
-        <summary>Paste a sequence</summary>
-        <form id="paste-form" novalidate>
-            <label for="sequence">Enter 40 digits in one string or as individual digits separated by spaces or commas. Use 0 for covered and 1 for missed.</label>
-            <textarea id="sequence" rows="2" spellcheck="false" aria-describedby="paste-error paste-conflict"></textarea>
-            <p id="paste-error" role="alert" hidden></p>
-            <p id="paste-conflict" role="status" hidden>The chart changed after this draft began. You can replace the current batch with the draft.</p>
-            <button type="submit" id="paste-submit">Apply sequence</button>
-        </form>
-    </details>
-
-    <h2 id="method">Method</h2>
-    <h3>Count under a shared cutoff</h3>
-    <p>Freeze the score function, the order of the batch, and the set of window widths <var>W</var>. Let <var>n</var> be the number of calibration scores, <var>q</var> the rank of their cutoff, and <var>m</var> the batch size. Independently randomize the order within tied scores. For jointly exchangeable scores, the count of misses <var>K</var> has a beta-binomial law. The count test uses its upper tail.</p>
-    <div class="equation">
-        <math display="block" aria-label="b of k equals the null probability of K equals k. The numerator is q minus one plus m minus k choose q minus one, times n minus q plus k choose n minus q. The denominator is n plus m choose n.">
-            <mi>b</mi><mo>(</mo><mi>k</mi><mo>)</mo><mo>=</mo><msub><mi>P</mi><mn>0</mn></msub><mo>(</mo><mi>K</mi><mo>=</mo><mi>k</mi><mo>)</mo><mo>=</mo>
-            <mfrac>
-                <mrow>
-                    <mo>(</mo><mfrac linethickness="0"><mrow><mi>q</mi><mo>−</mo><mn>1</mn><mo>+</mo><mi>m</mi><mo>−</mo><mi>k</mi></mrow><mrow><mi>q</mi><mo>−</mo><mn>1</mn></mrow></mfrac><mo>)</mo>
-                    <mo>(</mo><mfrac linethickness="0"><mrow><mi>n</mi><mo>−</mo><mi>q</mi><mo>+</mo><mi>k</mi></mrow><mrow><mi>n</mi><mo>−</mo><mi>q</mi></mrow></mfrac><mo>)</mo>
-                </mrow>
-                <mrow><mo>(</mo><mfrac linethickness="0"><mrow><mi>n</mi><mo>+</mo><mi>m</mi></mrow><mi>n</mi></mfrac><mo>)</mo></mrow>
-            </mfrac><mo>.</mo>
-        </math>
-        <math display="block" aria-label="A of k is the sum of b of j from j equals k to m.">
-            <mi>A</mi><mo>(</mo><mi>k</mi><mo>)</mo><mo>=</mo>
-            <munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mi>k</mi></mrow><mi>m</mi></munderover>
-            <mi>b</mi><mo>(</mo><mi>j</mi><mo>)</mo><mo>.</mo>
-        </math>
-    </div>
-    <h3>Scan conditional on the count</h3>
-    <p>Given <var>K</var> = <var>k</var>, all choices of the <var>k</var> miss locations are equally likely. In a window of width <var>w</var> with <var>x</var> misses, the local upper tail is hypergeometric. Let <var>S</var> be the smallest such tail across all starting positions and widths in <var>W</var>.</p>
-    <div class="equation">
-        <math display="block" aria-label="The local upper tail H sub w k of x sums over j from x to w the product of k choose j and m minus k choose w minus j divided by m choose w.">
-            <msub><mi>H</mi><mrow><mi>w</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo>
-            <munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mi>x</mi></mrow><mi>w</mi></munderover>
-            <mfrac>
-                <mrow>
-                    <mo>(</mo><mfrac linethickness="0"><mi>k</mi><mi>j</mi></mfrac><mo>)</mo>
-                    <mo>(</mo><mfrac linethickness="0"><mrow><mi>m</mi><mo>−</mo><mi>k</mi></mrow><mrow><mi>w</mi><mo>−</mo><mi>j</mi></mrow></mfrac><mo>)</mo>
-                </mrow>
-                <mrow><mo>(</mo><mfrac linethickness="0"><mi>m</mi><mi>w</mi></mfrac><mo>)</mo></mrow>
-            </mfrac><mo>.</mo>
-        </math>
-        <math display="block" aria-label="C sub k of s is the null probability that S is at most s given K equals k, or one minus L sub c of s k of k divided by m choose k.">
-            <msub><mi>C</mi><mi>k</mi></msub><mo>(</mo><mi>s</mi><mo>)</mo><mo>=</mo>
-            <msub><mi>P</mi><mn>0</mn></msub><mo>(</mo><mi>S</mi><mo>≤</mo><mi>s</mi><mo>|</mo><mi>K</mi><mo>=</mo><mi>k</mi><mo>)</mo>
-            <mo>=</mo><mn>1</mn><mo>−</mo>
-            <mfrac><mrow><msub><mi>L</mi><mrow><mi>c</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>k</mi><mo>)</mo></mrow></msub><mo>(</mo><mi>k</mi><mo>)</mo></mrow>
-                <mrow><mo>(</mo><mfrac linethickness="0"><mi>m</mi><mi>k</mi></mfrac><mo>)</mo></mrow></mfrac><mo>.</mo>
-        </math>
-    </div>
-    <p>For each width, the cap <var>c</var><sub><var>w</var></sub>(<var>s</var>, <var>k</var>) is the largest window count whose local tail exceeds <var>s</var>, or −1 when none exists. The dynamic program counts <var>L</var><sub><var>c</var></sub>(<var>k</var>) by appending bits to a prefix and retaining extensions that satisfy every completed window cap. The scan p-value is <var>C</var><sub><var>K</var></sub>(<var>S</var>), which already accounts for the search over overlapping windows. The strongest window marks where to inspect the batch.</p>
-    <h3>Combination of the two tests</h3>
-    <p>Use <var>f</var>(<var>a</var>, <var>c</var>) = <var>ac</var> for the product rule or <var>f</var>(<var>a</var>, <var>c</var>) = min(<var>a</var>, <var>c</var>) for the minimum rule. Let <var>d</var><sub><var>k</var>,<var>s</var></sub> count words with <var>K</var> = <var>k</var> and <var>S</var> = <var>s</var>. Write <var>b</var><sub><var>k</var>,<var>s</var></sub> for their joint null mass and <var>T</var><sub><var>k</var>,<var>s</var></sub> for the combined statistic.</p>
-    <div class="equation">
-        <math display="block" aria-label="The joint null mass b sub k s equals b of k times d sub k s divided by m choose k.">
-            <msub><mi>b</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub><mo>=</mo>
-            <mfrac><mrow><mi>b</mi><mo>(</mo><mi>k</mi><mo>)</mo><msub><mi>d</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub></mrow>
-                <mrow><mo>(</mo><mfrac linethickness="0"><mi>m</mi><mi>k</mi></mfrac><mo>)</mo></mrow></mfrac><mo>.</mo>
-        </math>
-        <math display="block" aria-label="The statistic T sub k s equals f of A of k and C sub k of s.">
-            <msub><mi>T</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub><mo>=</mo>
-            <mi>f</mi><mo>(</mo><mi>A</mi><mo>(</mo><mi>k</mi><mo>)</mo><mo>,</mo><msub><mi>C</mi><mi>k</mi></msub><mo>(</mo><mi>s</mi><mo>)</mo><mo>)</mo><mo>.</mo>
-        </math>
-        <math display="block" aria-label="G sub f of t sums the joint null mass for every k and s whose statistic T sub k s is at most t.">
-            <msub><mi>G</mi><mi>f</mi></msub><mo>(</mo><mi>t</mi><mo>)</mo><mo>=</mo>
-            <munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mi>m</mi></munderover>
-            <munder><mo>∑</mo><mi>s</mi></munder>
-            <msub><mi>b</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub>
-            <mn>𝟙</mn><mo>{</mo><msub><mi>T</mi><mrow><mi>k</mi><mo>,</mo><mi>s</mi></mrow></msub><mo>≤</mo><mi>t</mi><mo>}</mo><mo>.</mo>
-        </math>
-        <math display="block" aria-label="The joint p-value p sub f is G sub f evaluated at T sub K S.">
-            <msub><mi>p</mi><mi>f</mi></msub><mo>=</mo><msub><mi>G</mi><mi>f</mi></msub><mo>(</mo><msub><mi>T</mi><mrow><mi>K</mi><mo>,</mo><mi>S</mi></mrow></msub><mo>)</mo><mo>.</mo>
-        </math>
-    </div>
-    <p>The page flags when the product p-value is at most 5%. The minimum rule is a separately calibrated comparison. The binomial baseline uses independent misses with probability (<var>n</var> + 1 − <var>q</var>)/(<var>n</var> + 1). A common cutoff can induce dependence, even for independent scores before calibration.</p>
 
     <h2 id="validation">Validation against exact enumeration</h2>
     <p>The browser agrees with the package on 1,385 exact p-values over 277 sequences. The reference checks also compare the two component tests and both joint tests against independent enumeration. The table reports the null probability of a false alarm at the same nominal cutoff for each test.</p>

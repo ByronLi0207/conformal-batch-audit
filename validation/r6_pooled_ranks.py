@@ -1,20 +1,17 @@
 """Calibrate a pooled-rank scan and integrate power over exact race prefixes."""
 
-import argparse
 from collections import Counter
 from fractions import Fraction
 from functools import lru_cache
-import json
 from math import perm
-from pathlib import Path
 from typing import Mapping, Sequence
 
-from .r2_study import ZERO, percent, table_row
+from .r2_study import ZERO
 from .r3_power import translated_indices
-from .r5_rank_scan import ALPHA, GLOBAL, LABELS, LAYOUTS, PLAN, ROOT_DEGREE, rank_sum_tails
+from .r5_rank_scan import ALPHA, GLOBAL, LAYOUTS, PLAN, ROOT_DEGREE, rank_sum_tails
+from .r5_rank_scan import comparison as within_audit_comparison
 
 
-HERE = Path(__file__).resolve().parent
 # Counts below and at this attainable local tail verify that it is the first
 # crossing of the nominal size.
 RAW_CUTOFF = Fraction(2, 351)
@@ -130,12 +127,12 @@ def comparison() -> dict:
     below_null, equal_null = probabilities["null"]
     assert below_null < ALPHA <= below_null + equal_null
     gamma = (ALPHA - below_null) / equal_null
-    source = json.loads((HERE / "r5_rank_scan.json").read_text(encoding="utf-8"))
+    within_audit_power = within_audit_comparison()["power"]
     power = {}
     for case, (below, equal) in probabilities.items():
-        old = source["power"][case]
-        power[case] = {"product": Fraction(old["product"]), "count": Fraction(old["count"]),
-                       "within_audit_rank_scan": Fraction(old["rank_scan"]),
+        reference = within_audit_power[case]
+        power[case] = {"product": reference["product"], "count": reference["count"],
+                       "within_audit_rank_scan": reference["rank_scan"],
                        "pooled_rank_scan": below + gamma * equal,
                        "pooled_strict_rejection": below, "pooled_boundary_probability": equal}
 
@@ -155,53 +152,3 @@ def comparison() -> dict:
         "reject_at_boundary": gamma,
         "power": power,
     }
-
-
-def render(data: dict) -> str:
-    plan = data["plan"]
-    table = "\n".join((
-        table_row("Layout", ["Product", "Count", "Within-audit rank scan", "Pooled-rank scan"]),
-        table_row("---", ["---:"] * 4),
-        *(table_row(LABELS[name], [percent(row[method], 4) for method in
-                                  ("product", "count", "within_audit_rank_scan", "pooled_rank_scan")])
-          for name, row in data["power"].items()),
-    ))
-    contiguous = data["power"]["contiguous"]
-    global_power = data["power"]["global"]
-    return f"""# Exact power of a pooled-rank scan
-
-Use {plan['n_calibration']} calibration scores, {plan['batch_size']} ordered audit scores, and windows of {', '.join(map(str, plan['windows']))}. Rank calibration and audit scores together, then keep each audit rank in its original position. Take the smallest fixed-window rank-sum upper tail across all planned windows. Each local tail samples ranks without replacement from the complete pooled rank set.
-
-The pooled local-tail boundary is `{data['raw_cutoff']}`. Under joint exchangeability of continuous scores, the null assigns distinct pooled ranks uniformly to ordered audit positions. Of its {data['null_rank_assignments']:,} assignments, {data['null_strict_assignments']:,} give a statistic strictly below the boundary and {data['null_boundary_assignments']:,} equal it. Reject at equality with probability `{data['reject_at_boundary']}` to attain exactly 5%. Ranks below {data['lowest_relevant_pooled_rank']} cannot contribute to an eligible window even alongside the largest other ranks. They can be left unresolved when counting both events.
-
-For the score-shift comparison, use the same independent uniforms and degree-{data['root_degree']} roots of uniforms as the within-audit scan. Each localized shift starts uniformly over its admissible translations. Taking negative logarithms turns the scores into exponential arrival times with rates one and {data['root_degree']}. For a specific descending score-order prefix, multiply each selected row's rate divided by the remaining total rate. A calibration selection sums over the remaining calibration identities. The enumeration groups prefixes by length, number of calibration selections and locations of shifted selections among the descending ranks. It stops at a strict rejection and otherwise resolves the highest relevant rank band. Sum those exact prefix masses and the randomized fraction of boundary cases. No simulated samples enter the threshold or the power results.
-
-{table}
-
-For one shifted block, the pooled-rank scan has power {percent(contiguous['pooled_rank_scan'], 4)} and the product has {percent(contiguous['product'], 4)}. When all audit scores are transformed, the pooled ranks retain information about their relative level compared with calibration. The pooled scan then has power {percent(global_power['pooled_rank_scan'], 4)} and the within-audit scan has {percent(global_power['within_audit_rank_scan'], 4)}. The rankings apply to these stated designs and alternatives.
-
-[Exact fractions and boundaries](r6_pooled_ranks.json) · [Score-shift model and within-audit reference](r5_rank_scan.md)
-
-Run `uv run --locked python -B -m validation.r6_pooled_ranks` to regenerate, or append `--check`.
-"""
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="compare artifacts without writing")
-    args = parser.parse_args()
-    data = comparison()
-    outputs = (("r6_pooled_ranks.json", json.dumps(data, indent=2, default=str) + "\n"),
-               ("r6_pooled_ranks.md", render(data)))
-    for name, contents in outputs:
-        path = HERE / name
-        if args.check:
-            if not path.is_file() or path.read_text(encoding="utf-8") != contents:
-                parser.exit(1, f"stale study output {name}\n")
-        else:
-            path.write_text(contents, encoding="utf-8")
-    print("R6 pooled-rank artifacts match." if args.check else "Wrote R6 pooled-rank artifacts.")
-
-
-if __name__ == "__main__":
-    main()

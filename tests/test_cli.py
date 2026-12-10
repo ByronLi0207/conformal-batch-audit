@@ -181,10 +181,11 @@ def test_extreme_alpha_round_trips_as_exact_fraction(
 
 
 def run_audit(
-    plan: Path, cal: Path, batch: Path, *, as_json: bool = True, closed: bool = False,
+    plan: Path, cal: Path, batch: Path, *, as_json: bool = True, closed: bool = False, details: bool = False,
 ) -> int:
     args = ["audit", "--plan", str(plan), "--calibration", str(cal), "--batch", str(batch)]
-    return main(args + (["--json"] if as_json else []) + (["--closed"] if closed else []))
+    return main(args + (["--json"] if as_json else []) + (["--closed"] if closed else []) +
+                (["--details"] if details else []))
 
 
 def test_plan_can_bind_both_exact_csv_files_and_detect_reordering(
@@ -227,7 +228,7 @@ def test_plan_can_bind_both_exact_csv_files_and_detect_reordering(
     assert str(batch) in output.err and "SHA-256" in output.err
     del frozen["input_sha256"]
     plan.write_text(json.dumps(frozen), encoding="utf-8")
-    assert run_audit(plan, cal, batch) == 0
+    assert run_audit(plan, cal, batch) == 1
     assert json.loads(capsys.readouterr().out)["product_alert"] is True
 
 
@@ -285,9 +286,9 @@ def test_closed_audit_covers_exact_decimal_ties_and_exposes_conservative_bound(
     bound = Fraction(report["p_values"]["product_bound"]["exact"])
     assert report["product_alert"] == (bound <= Fraction(1, 20))
 
-    assert run_audit(plan, cal, batch, as_json=False, closed=True) == 0
+    assert run_audit(plan, cal, batch, as_json=False, closed=True, details=True) == 0
     printed = capsys.readouterr().out
-    assert "conservative product upper bound" in printed
+    assert "Count and clustering p-value upper bound" in printed
     assert "1 score equal to the cutoff counted as covered" in printed
 
 
@@ -311,7 +312,7 @@ def test_large_design_exports_tiny_positive_tail(
     write_plan(plan, n_calibration=999, rank=999, batch_size=1500, windows=[1], tie_seed=None)
     write_scores(cal, list(range(999)))
     write_scores(batch, [1000] * 1500)
-    assert run_audit(plan, cal, batch) == 0
+    assert run_audit(plan, cal, batch) == 1
     report = json.loads(capsys.readouterr().out)
     product = report["p_values"]["product"]
     assert product["value"] is None
@@ -325,7 +326,7 @@ def test_large_design_exports_tiny_positive_tail(
     assert Fraction(int(numerator, 16), int(denominator, 16)) == Fraction(1, 1000 ** 1500)
     assert report["product_alert"] is True
 
-    assert run_audit(plan, cal, batch, as_json=False) == 0
+    assert run_audit(plan, cal, batch, as_json=False, details=True) == 1
     printed = capsys.readouterr().out
     assert "p = 1.0000000e-4500" in printed
     assert not any(line.endswith("p = 0") for line in printed.splitlines())
@@ -342,7 +343,7 @@ def test_distinct_decimal_scores_do_not_become_ties(
     write_plan(plan, n_calibration=39, rank=39, batch_size=1, windows=[1], tie_seed=0)
     write_scores(cal, [lower] * 39)
     write_scores(batch, [higher])
-    assert run_audit(plan, cal, batch) == 0
+    assert run_audit(plan, cal, batch) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["miss_positions"] == [1]
     assert report["product_alert"] is True
@@ -363,17 +364,18 @@ def test_fixed_tie_code_reports_replay_without_size_claim(
     write_plan(plan, n_calibration=39, rank=36, batch_size=40, windows=[4, 7], tie_seed=0)
     write_scores(cal, [0] * 39)
     write_scores(batch, [0] * 40)
-    assert run_audit(plan, cal, batch) == 0
+    assert run_audit(plan, cal, batch) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["tie_mode"] == "replay"
     assert report["tie_seed_used"] == report["plan"]["tie_seed"] == "0x0"
     assert report["exact_product_size"] is None
     assert report["miss_count"] == 40
 
-    assert run_audit(plan, cal, batch, as_json=False) == 0
+    assert run_audit(plan, cal, batch, as_json=False) == 1
     text = capsys.readouterr().out
-    assert "Replay only" in text
+    assert "Scope: replay only" in text
     assert "false-alarm guarantee" in text
+    assert "Tie replay code" not in text
 
 
 @pytest.mark.parametrize("closed", [False, True])
@@ -390,11 +392,10 @@ def test_text_uses_exact_product_value_when_rounding_changes_relation_to_alpha(
     write_plan(plan, n_calibration=2, rank=rank, batch_size=1, windows=[1], tie_seed=None, alpha=alpha)
     write_scores(cal, [1, 2])
     write_scores(batch, [3])
-    assert run_audit(plan, cal, batch, as_json=False, closed=closed) == 0
+    assert run_audit(plan, cal, batch, as_json=False, closed=closed) == int(verdict == "ALERT")
     output = capsys.readouterr().out
-    label = "product upper bound" if closed else "product"
-    assert f"{verdict} at alpha={Fraction(alpha)}" in output
-    assert f"  {label:<22} p = {exact} (exact)" in output
+    assert output.startswith(f"{verdict}:")
+    assert f"= {exact} (exact) (limit {Fraction(alpha)})" in output
 
 
 def test_scan_p_one_has_no_localized_window(
@@ -410,8 +411,8 @@ def test_scan_p_one_has_no_localized_window(
     assert report["strongest_window"] is None
     assert run_audit(plan, cal, batch, as_json=False) == 0
     output = capsys.readouterr().out
-    assert "Strongest descriptive window" not in output
-    assert "scan p-value of 1" in output
+    assert "Strongest window" not in output
+    assert "No window stands out for clustering." in output
 
 
 def test_trusted_plan_fingerprint_detects_changed_alpha_even_with_same_bound_csvs(
@@ -430,11 +431,18 @@ def test_trusted_plan_fingerprint_detects_changed_alpha_even_with_same_bound_csv
     original = json.loads(capsys.readouterr().out)
     assert original["plan_sha256"] == digest
     assert original["product_alert"] is False
+    verified = args + ["--plan-sha256", digest]
+    assert main(verified) == 0
+    assert "SHA-256" not in capsys.readouterr().out
+    assert main(verified + ["--details"]) == 0
+    detailed = capsys.readouterr().out
+    assert detailed.count("SHA-256") == 1
+    assert "SHA-256 verified for the saved plan and both input files." in detailed
 
     edited = original["plan"]
     edited["alpha"] = "1/2"
     plan.write_text(json.dumps(edited), encoding="utf-8")
-    assert main(args + ["--json"]) == 0
+    assert main(args + ["--json"]) == 1
     changed = json.loads(capsys.readouterr().out)
     assert changed["plan"]["input_sha256"] == edited["input_sha256"]
     assert changed["product_alert"] is True
@@ -459,7 +467,7 @@ def test_frozen_plan_pins_tie_analysis_with_same_bound_csvs(
     assert main(create) == 0
     plan.write_text(capsys.readouterr().out, encoding="utf-8")
     digest = sha256(plan.read_bytes()).hexdigest()
-    assert main(args + ["--plan-sha256", digest]) == 0
+    assert main(args + ["--plan-sha256", digest]) == 1
     ordinary = json.loads(capsys.readouterr().out)
     assert ordinary["p_values"]["product"]["exact"] == "1/126"
     assert ordinary["alert"] is True
@@ -511,7 +519,7 @@ def test_count_alarm_is_prespecified_and_distinct_from_product_diagnostic(
     plan.write_text(capsys.readouterr().out, encoding="utf-8")
     args = ["audit", "--plan", str(plan), "--calibration", str(cal), "--batch", str(batch),
             "--plan-sha256", sha256(plan.read_bytes()).hexdigest()]
-    assert main(args + ["--json"]) == 0
+    assert main(args + ["--json"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["plan"]["alarm_rule"] == "count"
     assert report["alert"] is True and "product_alert" not in report
@@ -519,9 +527,11 @@ def test_count_alarm_is_prespecified_and_distinct_from_product_diagnostic(
     product = "product_bound" if closed else "product"
     assert report["p_values"][product]["exact"] == "166688964339/1651887934466"
     assert report["exact_alarm_size"] == (None if closed else "810788632/22084063295")
-    assert main(args) == 0
+    assert main(args + ["--details"]) == 1
     output = capsys.readouterr().out
-    assert "ALERT" in output and "count rule" in output and "(diagnostic)" in output
+    assert output.startswith("ALERT: Miss count")
+    diagnostic = "product upper bound" if closed else "product (diagnostic)"
+    assert diagnostic in output
 
 
 def test_fresh_tie_draw_keeps_size_and_exports_replay_code(
@@ -592,9 +602,9 @@ def test_check_matches_the_saved_plan_when_given_the_same_windows(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     files = ["--calibration", str(EXAMPLES / "calibration.csv"), "--batch", str(EXAMPLES / "clustered.csv")]
-    assert main(["audit", "--plan", str(EXAMPLES / "plan.json"), *files, "--json"]) == 0
+    assert main(["audit", "--plan", str(EXAMPLES / "plan.json"), *files, "--json"]) == 1
     planned = json.loads(capsys.readouterr().out)
-    assert main(["check", *files, "--coverage", "0.9", "--windows", "4,7", "--json"]) == 0
+    assert main(["check", *files, "--coverage", "0.9", "--windows", "4,7", "--json"]) == 1
     direct = json.loads(capsys.readouterr().out)
     assert direct["plan"]["rank"] == planned["plan"]["rank"] == 36
     assert direct["p_values"] == planned["p_values"]
@@ -602,13 +612,29 @@ def test_check_matches_the_saved_plan_when_given_the_same_windows(
 
 
 def test_check_chooses_windows_from_the_batch_length_alone(
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
+    batch = tmp_path / "batch.csv"
+    write_scores(batch, [0] * 200)
     assert main(["check", "--calibration", str(EXAMPLES / "calibration.csv"),
-                 "--batch", str(EXAMPLES / "dispersed.csv"), "--coverage", "0.9", "--json"]) == 0
+                 "--batch", str(batch), "--coverage", "0.9", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["plan"]["windows"] == [4, 8]
+    assert report["plan"]["windows"] == [4, 7]
     assert report["alert"] is False
+
+
+def test_check_alert_status_and_default_report(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["check", "--calibration", str(EXAMPLES / "calibration.csv"), "--coverage", "0.9"]
+    batch = EXAMPLES / "clustered.csv"
+    assert main(args + ["--batch", str(batch)]) == 1
+    report = capsys.readouterr().out.splitlines()
+    assert report[0].startswith("ALERT: Count and clustering p = 4.429639e-05")
+    assert str(batch) in report[0]
+    assert "Windows checked: 4, 7 rows." in report
+    assert "Strongest window: rows 13–19, 6 misses." in report
+    assert not any("iid" in line or "diagnostic" in line or "Cutoff score" in line for line in report)
+    assert main(args + ["--batch", str(EXAMPLES / "dispersed.csv")]) == 0
+    assert capsys.readouterr().out.startswith("No alert:")
 
 
 def test_check_defaults_to_the_only_window_for_a_single_row(

@@ -1,4 +1,4 @@
-"""Exercise the static audit page's draft and window behavior in Chrome."""
+"""Exercise the static audit page's presets and window behavior in Chrome."""
 
 from pathlib import Path
 
@@ -23,52 +23,35 @@ def main() -> None:
         details.click()
         assert count_p.is_visible() and (count_p.get_attribute("title") or "").startswith("Exact fraction ")
         details.click()
-        assert page.get_by_role("link", name="Exact browser data").get_attribute("href") == "audit-data.js"
+        assert page.get_by_role("link", name="Exact browser data").count() == 0
+        assert page.get_by_text("Paste a sequence", exact=True).count() == 0
+        assert page.locator("math").count() == 0
+        assert (page.get_by_role("link", name="Derivation").get_attribute("href") or "").endswith("paper/method.md")
+
         preset.select_option("dispersed")
         assert bracket.count() == 0
         assert "scan p-value of 1" in result.inner_text()
+        assert "does not flag at 5% with 85.0% coverage" in result.inner_text()
 
-        summary = page.locator("#sequence-input summary")
-        sequence = page.locator("#sequence")
-        apply = page.locator("#paste-submit")
-        preset.select_option("covered")
-        summary.click()
-        assert sequence.input_value() == "0" * 40
+        preset.select_option("clustered")
+        assert bracket.count() == 1
+        assert "flags at 5% with 85.0% coverage" in result.inner_text()
         page.locator("#miss").check()
-        assert sequence.input_value() == "1" + "0" * 39
-        apply.click()
-        assert "97.5% coverage" in result.inner_text()
+        assert preset.input_value() == "custom"
+        assert "82.5% coverage" in result.inner_text()
+        page.locator("#position").press("Space")
+        assert preset.input_value() == "clustered"
+        assert "85.0% coverage" in result.inner_text()
 
-        summary.click()
-        sequence.fill("0,1,0")
-        summary.click()
-        preset.select_option("covered")
-        summary.click()
-        assert sequence.input_value() == "0,1,0"
-        assert page.locator("#paste-conflict").is_visible()
-        assert apply.inner_text() == "Replace chart with draft"
-        apply.click()
-        assert page.locator("#paste-error").is_visible()
-        assert "100.0% coverage" in result.inner_text()
-
-        bits = "1" * 40
-        sequence.fill(bits)
-        apply.click()
-        assert bracket.count() == 0
-        assert "0.0% coverage" in result.inner_text()
-        summary.click()
-        assert sequence.input_value() == bits
-        assert apply.inner_text() == "Apply sequence"
-        assert page.locator("#paste-conflict").is_hidden()
         for width in (320, 390):
             page.set_viewport_size({"width": width, "height": 900})
-            layouts = page.locator(".equation").evaluate_all(
-                "(elements) => elements.map(el => [el.clientWidth, el.scrollWidth])"
+            client, scroll = page.locator("html").evaluate(
+                "element => [element.clientWidth, element.scrollWidth]"
             )
-            assert all(scroll <= client for client, scroll in layouts), (width, layouts)
+            assert scroll <= client, (width, scroll, client)
         assert not errors, errors
         browser.close()
-    print("Browser UI: edit synchronization, draft conflicts and mobile formula checks passed.")
+    print("Browser UI: presets, point editing and narrow layouts passed.")
 
 
 if __name__ == "__main__":

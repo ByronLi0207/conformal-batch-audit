@@ -16,14 +16,6 @@ assert.deepEqual(audit.bestWindow([0, 0, 0, 0, 0], [3, 2]), {
 assert.deepEqual(audit.bestWindow([1, 1, 0, 1, 1, 0], [2]), {
     local_tail: "2/5", window: [1, 2, 2],
 });
-assert.deepEqual(audit.parseBits("01100", 5), [0, 1, 1, 0, 0]);
-assert.deepEqual(audit.parseBits("0, 1 1\n0 0", 5), [0, 1, 1, 0, 0]);
-assert.throws(() => audit.parseBits("0.1 1 0 0", 5), /binary sequence/);
-assert.throws(() => audit.parseBits("0110", 5), /5 binary values/);
-assert.throws(() => audit.parseBits(Array(20).fill("10").join(","), 40), /binary sequence/);
-assert.throws(() => audit.parseBits("0,,1", 2), /binary sequence/);
-assert.deepEqual(audit.parseBits("  0 , 1\n1  ", 3), [0, 1, 1]);
-assert.deepEqual(audit.parseBits("10".repeat(20), 40), Array.from({ length: 40 }, (_, i) => 1 - i % 2));
 assert(audit.atMost("1/20", "1/20"));
 assert(!audit.atMost("50000000000000001/1000000000000000000", "1/20"));
 assert.equal(audit.describeWindow({ window: [13, 19, 6], p_scan: "1/2" }),
@@ -62,21 +54,12 @@ if (process.argv[2] === "--unit") {
     for (const { name, bits, expected } of cases) {
         assert.deepEqual(audit.evaluate(Array.from(bits, Number), data), expected, name);
     }
-    // Check the digit-string input and clicked-bit input both end up on the
-    // same mathematical path even in the presence of commas and newlines.
-    const formatted = cases.map(({ bits, expected }) => ({
-        parsed: audit.parseBits(Array.from(bits).join(",\n"), data.plan.batch_size), expected,
-    }));
-    for (const { parsed, expected } of formatted) {
-        assert.deepEqual(audit.evaluate(parsed, data), expected);
-    }
     const evidence = {
         cases: cases.length,
         exact_p_values_compared: cases.length * 5,
         exact_decisions_compared: cases.length,
         selected_windows_compared: cases.length,
         local_analytical_checks: 3,
-        formatted_inputs_compared: formatted.length,
         passed: true,
     };
     process.stdout.write(JSON.stringify(evidence) + "\n");

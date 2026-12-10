@@ -14,7 +14,7 @@ from pathlib import Path
 from conformal_batch_audit import AuditPlan, ExactAudit
 
 
-ROOT = Path(__file__).resolve().parent
+OUTPUT_DIR = Path(__file__).resolve().parents[1] / "_build"
 DESIGNS = tuple(
     (m, windows)
     for m in (40, 200, 1000)
@@ -125,7 +125,7 @@ def render_table(result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=float, default=30.0, help="wall seconds per design")
-    parser.add_argument("--output-dir", type=Path, default=ROOT)
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
     parser.add_argument("--worker", nargs="+", type=int, metavar="VALUE", help=argparse.SUPPRESS)
     options = parser.parse_args()
     if options.seconds <= 0:

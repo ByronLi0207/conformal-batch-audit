@@ -25,42 +25,6 @@
     gap: 4px;
 }
 
-#paste-form button,
-#sequence {
-    font: inherit;
-}
-
-#sequence-input {
-    margin: 0 0 14px;
-    font-size: 15px;
-}
-
-#sequence-input summary {
-    width: fit-content;
-    color: var(--link);
-    cursor: pointer;
-}
-
-#paste-form {
-    max-width: 52ch;
-    margin: 6px 0 10px;
-}
-
-#sequence {
-    display: block;
-    width: 100%;
-    margin: 5px 0;
-}
-
-#paste-error {
-    color: #752b2b;
-}
-
-#paste-conflict {
-    color: var(--muted);
-    margin: 0 0 8px;
-}
-
 #audit-chart {
     display: block;
     overflow: visible;
@@ -131,10 +95,6 @@
     margin: 2px 0 0;
 }
 
-.figure-source {
-    display: block;
-}
-
 #component-details {
     margin-top: 5px;
     color: var(--muted);
@@ -173,16 +133,6 @@
     font-size: 14px;
 }
 
-.equation {
-    max-width: 100%;
-    overflow-x: auto;
-    margin: 8px 0 18px;
-}
-
-.equation math {
-    margin: 10px 0;
-}
-
 @media (max-width: 600px) {
     .topbar .name {
         width: 100%;
@@ -213,11 +163,5 @@
 
     .controls output {
         flex: none;
-    }
-}
-
-@media (max-width: 380px) {
-    .equation math {
-        font-size: 14px;
     }
 }

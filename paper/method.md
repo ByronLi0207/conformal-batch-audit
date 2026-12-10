@@ -55,12 +55,10 @@ The inequalities and the upper bound $P_m\le k$ are directed difference constrai
 
 ## Two joint orderings
 
-Define $f_\times(a,c)=ac$ and $f_{\min}(a,c)=\min(a,c)$. Let $d_{k,s}$ count the words at total $k$ whose minimum local tail is $s$. Taking successive differences of $C_k$ gives $d_{k,s}/\binom{m}{k}$. For either prespecified fusion rule, enumerate the statistic's exact null CDF
+Define $f_\times(a,c)=ac$ and $f_{\min}(a,c)=\min(a,c)$. Let $d_{k,s}$ count the words at total $k$ whose minimum local tail is $s$. Taking successive differences of $C_k$ gives $d_{k,s}/\binom{m}{k}$. The joint mass is $b_{k,s}=b(k)d_{k,s}/\binom{m}{k}$, and the statistic at each pair is $T_{k,s}=f(A(k),C_k(s))$. For either prespecified fusion rule, enumerate the statistic's exact null CDF
 
 $$
-G_f(t)=\sum_{k=0}^m b(k)\sum_s
-\frac{d_{k,s}}{\binom{m}{k}}
-\mathbf 1\left\{f\!\left(A(k),C_k(s)\right)\le t\right\}.
+G_f(t)=\sum_{k=0}^m\sum_s b_{k,s}\,\mathbf 1\{T_{k,s}\le t\}.
 $$
 
 Given the observed word, report $p_f=G_f(f(A(K),C_K(S)))$. A discrete CDF at a draw from its own distribution is super-uniform: for any diagnostic level $\alpha$, the rejection probability is the greatest attainable CDF mass at or below $\alpha$, or zero when none is attainable. This proves type-I error control conditional on the fixed score function and design, averaging over the calibration sample and audit batch and, if needed, the tie draw.
@@ -71,7 +69,7 @@ Product ordering adds evidence on a negative log scale. It can reward simultaneo
 
 Use count-only inference when the action depends on total coverage or must be monotone as misses accumulate. The count is invariant to reordering within a fixed batch. Its shared-cutoff law still requires a valid exchangeability model for which scores enter calibration and audit. With an already fixed cutoff, use the conditional scan to test placement when the ordered audit positions are exchangeable conditional on the cutoff and count.
 
-Consider product fusion when an excess total and a local run each contribute to the action. Minimum fusion can be an alternative when one especially strong component is the primary signal. For an anticipated intermittent pattern, compare a prespecified chain or another targeted statistic in separate calibration experiments at the same null size. For the interrupted pattern in the declared count-preserving experiment, product power is 67.46% and the marginally calibrated gap-tolerant chain has 82.85% power. Select the rule using the intervention goal and evidence gathered before the audit. [Run and chain comparison](../validation/r3_power.md) · [Rank-sum comparison](../validation/r5_rank_scan.md)
+Consider product fusion when an excess total and a local run each contribute to the action. Minimum fusion can be an alternative when one especially strong component is the primary signal. For an anticipated intermittent pattern, compare a prespecified chain or another targeted statistic in separate calibration experiments at the same null size. For the interrupted pattern in the declared count-preserving experiment, product power is 67.46% and the marginally calibrated gap-tolerant chain has 82.85% power. Select the rule using the intervention goal and evidence gathered before the audit. [Run and chain comparison](../validation/r3_power.md)
 
 ### Adding a miss can increase the joint p-value
 
@@ -111,10 +109,6 @@ $$
 
 The original matched scan applies this randomization in every $K=k$ stratum, with conditional size $\alpha$ at each $k$. The marginal comparison first mixes the conditional scan p-value distributions using the count masses $b(k)$, then applies one boundary and one boundary probability to the mixture. Both tests spend the same marginal size. The marginal rule can spend different amounts across miss totals, so their power can differ. The cluster study compares both policies and evaluates the pure-cluster power differences exactly by averaging over $K$ and the cluster start. For the archived replay with rare paired disagreements, it uses the total discordance probability to construct an exact conservative interval for the difference. [Exact and simulated comparisons](../validation/r2_study.md)
 
-For the randomized-component Tippett reference, randomize the count tail uniformly between its strict and inclusive tails. Independently randomize the scan tail uniformly between its conditional strict and inclusive tails given $K$. The randomized scan is uniform at every $K$ and independent of the count draw given $K$, so the two randomized p-values are independent uniforms marginally. Their minimum rejects at $1-\sqrt{1-\alpha}$. The comparison integrates both auxiliary uniforms rather than sampling them. [Tippett derivation and power](../validation/r6_tippett.md)
-
-A separate rank-sum comparison retains calibration information by ranking all scores together and returning the audit ranks to their planned positions. It calibrates the minimum window tail under uniform pooled-rank assignments and calculates power under the same score shifts used for the within-audit rank scan. [Pooled-rank calibration and power](../validation/r6_pooled_ranks.md)
-
 For an already fitted cutoff with i.i.d. audit misses at probability $p$, the same nonrandomized joint rule has conditional rejection probability
 
 $$
@@ -139,7 +133,7 @@ where $(x)_j$ is the rising factorial. For i.i.d. continuous scores, the same we
 
 Sorting audit rows by a covariate can destroy exchangeability in the ordered positions. When the covariate equals the score, sorting transforms every miss word into a terminal cluster. The reference design's product alarm probability is then 67.46%, while the count rule remains at 3.67%. [Ordering counterexample and split dependence study](../validation/r4_dependence.md)
 
-The included weather data are retrospective replays. A prospective evaluation requires frozen batch and scoring plans, separate sites, and event labels established independently of the alarms. [Prospective protocol draft](../validation/weather_prospective.md)
+The included weather data are retrospective replays. A prospective evaluation requires frozen batch and scoring plans, separate sites, and event labels established independently of the alarms.
 
 ## Conventions in context
 

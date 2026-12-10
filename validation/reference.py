@@ -1,4 +1,4 @@
-"""Regenerate analytic checks, raw-score examples, and the README figure."""
+"""Regenerate analytic checks and the raw-score examples."""
 
 from collections import Counter
 import csv
@@ -98,64 +98,6 @@ def write_scores(path: Path, values: list[float]) -> None:
         writer.writerows((f"{value:.4f}",) for value in values)
 
 
-def hero(
-    examples: dict[str, dict], sizes: dict[str, dict], alpha: Fraction, batch_size: int,
-) -> None:
-    green, orange, dim = "#96dbbd", "#ffb37f", "#436061"
-    lines = [
-        '<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="430" '
-        'viewBox="0 0 1120 430" role="img" aria-labelledby="title desc">',
-        '<title id="title">Same coverage, different failure patterns</title>',
-        '<desc id="desc">Two batches with identical coverage. Only the clustered batch '
-        'triggers the joint audit. The shared-threshold audit controls false alarms.</desc>',
-        '<rect width="1120" height="430" rx="20" fill="#102a2c"/>',
-        '<g font-family="system-ui, sans-serif" fill="#edf6ef">',
-        '<text x="44" y="63" font-size="33" font-weight="700">Same coverage, '
-        'different failure patterns</text>',
-        '<text x="44" y="96" font-size="17" fill="#bcceca">A fixed batch shares one '
-        'calibration cutoff. An exact audit counts misses and looks for clusters.</text>',
-        '<text x="1076" y="132" font-size="13" text-anchor="end" font-weight="650" '
-        'letter-spacing="1.2" fill="#bcceca">JOINT P-VALUE</text>',
-        '<rect x="38" y="207" width="1044" height="78" rx="10" fill="#193a3c"/>',
-    ]
-    for key, y in (("dispersed", 158), ("clustered", 234)):
-        example = examples[key]
-        misses = example["miss_positions"]
-        coverage = example["coverage"]
-        lines.extend([
-            f'<text x="53" y="{y + 9}" font-size="21" font-weight="680">{key.title()} misses</text>',
-            f'<text x="53" y="{y + 34}" font-size="15" fill="#bcceca">'
-            f'{coverage:.0%} covered · {len(misses)} misses</text>',
-        ])
-        for i in range(1, batch_size + 1):
-            missed = i in misses
-            x = 272 + (i - 1) * 16.0
-            height, color = (27, orange) if missed else (9, dim)
-            lines.append(f'<rect x="{x:g}" y="{y + 10 - height / 2:g}" width="12" '
-                         f'height="{height}" rx="2" fill="{color}"/>')
-        p = example["p_values"]["product"]["value"]
-        color = orange if example["product_alert"] else "#edf6ef"
-        p_text = f"{p:.3f}" if p >= 0.001 else f"{p:.2e}".replace("e-0", "e−")
-        lines.append(f'<text x="1070" y="{y + 19}" text-anchor="end" font-size="30" '
-                     f'font-weight="680" fill="{color}">{p_text}</text>')
-    product_size, naive_size = sizes["product"]["value"], sizes["iid"]["value"]
-    lines.extend([
-        '<line x1="44" x2="1076" y1="316" y2="316" stroke="#436061"/>',
-        f'<text x="44" y="354" font-size="22" font-weight="680">False alarms at a '
-        f'{float(alpha):.0%} cutoff</text>',
-        '<text x="44" y="383" font-size="16" fill="#bcceca">Exact null calculation '
-        'for one predeclared exchangeable batch</text>',
-        f'<text x="740" y="353" text-anchor="end" font-size="27" fill="{green}" '
-        f'font-weight="700">{product_size:.2%}</text>',
-        '<text x="740" y="383" text-anchor="end" font-size="16" fill="#bcceca">Joint audit</text>',
-        f'<text x="1068" y="353" text-anchor="end" font-size="27" fill="{orange}" '
-        f'font-weight="700">{naive_size:.2%}</text>',
-        '<text x="1068" y="383" text-anchor="end" font-size="16" fill="#bcceca">Naive binomial</text>',
-        '</g></svg>',
-    ])
-    (HERE / "hero.svg").write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
 def main() -> None:
     design = json.loads((HERE / "design.json").read_text(encoding="utf-8"))["plan"]
     alpha = Fraction(design["alpha"])
@@ -194,7 +136,6 @@ def main() -> None:
     output = {"design": design, "checks": checks, "examples": examples,
               "nonrandomized_null_sizes": sizes}
     write_json(HERE / "exact.json", output)
-    hero(examples, sizes, alpha, m)
     print(f"Analytic verification: {checks['beta_binomial_masses']} mixture masses, "
           f"{checks['independent_p_value_checks']} enumerated p-values, "
           "and the closed-form clustered scan agree exactly.")
