@@ -1,6 +1,73 @@
-# Plan files, input format and JSON output
+# Usage guide
+
+Run these commands from the root of the cloned repository. Follow the
+[install steps](../README.md#install) first.
+
+## Check score files
+
+Prepare two UTF-8 CSVs with a `score` column. A larger score means a worse fit. Keep the batch in prediction order. Headers ignore case and surrounding spaces. Extra columns and blank lines are allowed. Quote numbers with commas, such as `"1,008"`. Scores must be finite.
+
+The [README example](../README.md#check-a-batch-of-scores) checks the clustered batch.
+
+Try `examples/dispersed.csv` with the same settings. Window coordinates start at 1 and count predictions. The strongest window helps locate misses. The p-value on the first line makes the decision.
+
+```sh
+conformal-batch-audit check --calibration examples/calibration.csv \
+  --batch examples/dispersed.csv --coverage 0.9 --windows 4,7 --alpha 0.05
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--coverage` | Required target coverage, such as `0.9`. |
+| `--windows` | Comma-separated window widths. Defaults to 4 and 7 rows, shortened for small batches. |
+| `--alpha` | Alert limit. Defaults to `0.05`. |
+| `--closed` | Count cutoff ties as covered and use a conservative p-value. |
+| `--tie-seed` | Replay a recorded tie order. Find the code in `--details` or `--json`. |
+| `--details` | Show diagnostic p-values, the score cutoff, and any verification results. |
+| `--json` | Return exact p-values and the alert field. |
+
+For both text and JSON, `check` and `audit` exit 0 for no alert, 1 for an alert, and 2 for an input or design error.
+
+## Read diagnostics and replay ties
+
+The CLI compares CSV scores in their exact decimal order. A cutoff that cannot round-trip as a JSON number is returned as a decimal string. Under the default tie handling, the CLI draws an independent uniform tie permutation when audit scores tie the cutoff. Find the hexadecimal code in `--details` or the JSON field `tie_seed_used`. Use `check --tie-seed` with the same rows or put the code in a replay plan's `tie_seed` field. A supplied code produces `tie_mode: "replay"` and a null `exact_alarm_size` in new plans. Product-rule reports also expose the legacy `exact_product_size` field. The size guarantee averages over independent tie draws.
+
+This coverage puts the cutoff at a score that occurs in the example batch.
+Use a fixed replay code to see the same tie order each time.
+
+```sh
+conformal-batch-audit check --calibration examples/calibration.csv \
+  --batch examples/dispersed.csv --coverage 0.25 --tie-seed 0x1 --details
+```
+
+## Plan a check for prediction intervals
+
+Provide `y`, `lower`, and `upper` in both CSVs. The bounds must come from the same predictor before conformal calibration. The tool scores each row as `max(lower - y, y - upper)` and uses cutoff `q` to form `[lower - q, upper + q]`.
+
+Before looking at outcomes, save the output of `plan` with your expected row counts. It checks the window design and converts coverage to a cutoff rank. Add `--closed` to use literal interval containment, including endpoints. The example CSVs contain synthetic load readings.
+
+```sh
+conformal-batch-audit plan --intervals --closed --n-calibration 19 \
+  --coverage 0.9 --batch-size 12 --windows 3,4 > interval-plan.json
+conformal-batch-audit audit --plan interval-plan.json \
+  --calibration examples/interval-calibration.csv --batch examples/interval-batch.csv
+```
+
+```text
+ALERT: Count and clustering p-value upper bound = 0.0018075046 (limit 0.05). Review examples/interval-batch.csv.
+Batch: 4/12 missed (66.7% covered).
+Windows checked: 3, 4 rows.
+Strongest window: rows 5–8, 4 misses (timestamp: 2025-01-15T04:00:00Z to 2025-01-15T07:00:00Z).
+Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.
+```
+
+Omit `--intervals` in `plan` for score files, or use `check --intervals` for a direct check. Use a known cutoff rank with `plan --rank` in place of `--coverage`. The [plan guide](#save-a-plan-for-score-files) covers replay codes, optional file verification, and JSON fields.
+
+## Save a plan for score files
 
 Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Use separate UTF-8 CSVs with a `score` header and finite ASCII decimal values. Use `plan --intervals` to freeze `y`, `lower`, and `upper` as the input columns instead. The plan records `input_format: "intervals"` for `audit` to select the parser. Plans without this field use score CSVs. Scientific notation and quoted thousands grouping are accepted. Larger scores indicate poorer conformity. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
+
+This example uses [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv run --locked conformal-batch-audit plan --n-calibration 39 --rank 36 \
@@ -12,16 +79,96 @@ uv run --locked conformal-batch-audit audit --plan audit-plan.json \
 
 The plan freezes sizes and evaluation settings. The CLI checks the exact scan workspace before writing it. To create a design-only plan, omit both paths. Supplying both input paths adds `input_sha256` to the plan, binding the complete bytes of the assembled files, including row order and line endings. The audit verifies those bytes before evaluation, rejects repeated JSON keys and checks both row counts. Attaching hashes after outcomes arrive only checks byte equality. Freeze the design and order rule separately before outcomes arrive. Successful verification appears in `audit --details`.
 
-New plans record the analysis mode and alarm rule. Add `--closed` to the `plan` command to count cutoff ties as covered, or `--alarm-rule count` to use the count p-value for the decision. The defaults are randomized ties and product fusion. The report identifies the decision rule. Use `--details` for the other p-values. Under closed endpoints, any window in the report describes the literal misses and the combined decision uses the conservative bound. For machine use, `alert` and `exact_alarm_size` describe the chosen rule in a new plan. Legacy plans expose the product decision as `product_alert`.
+The rank is one-based and refers to a finite calibration order statistic. `plan --coverage` records the target as a decimal string and computes the rank. The audit checks that the saved target still agrees with that rank. The diagnostic level is distinct from the prediction coverage target. For a split-conformal level $1-\alpha_{\rm pred}$, the candidate rank is $\lceil(n+1)(1-\alpha_{\rm pred})\rceil$. A rank of $n+1$ calls for an unbounded prediction set.
+
+See how to [verify the plan](#verify-a-saved-plan), [replay ties](#read-diagnostics-and-replay-ties), and [read exact values](#read-exact-values-in-json).
+
+## Verify a saved plan
 
 Record the output of `shasum -a 256 audit-plan.json` in a separate study record when freezing the plan. Supply its digest as `audit --plan-sha256 DIGEST`. This checks the analysis mode, alarm rule, alpha and any input hashes before scoring. Regenerate older plans with the chosen settings before requiring this check. Existing unverified example plans retain their original behavior.
 
-The rank is one-based and refers to a finite calibration order statistic. `plan --coverage` records the target as a decimal string and computes the rank. The audit checks that the saved target still agrees with that rank. The diagnostic level is distinct from the prediction coverage target. For a split-conformal level $1-\alpha_{\rm pred}$, the candidate rank is $\lceil(n+1)(1-\alpha_{\rm pred})\rceil$. A rank of $n+1$ calls for an unbounded prediction set.
+Save the digest when you freeze the plan.
 
-The CLI compares CSV scores in their exact decimal order. A cutoff that cannot round-trip as a JSON number is returned as a decimal string. Under the default tie handling, the CLI draws an independent uniform tie permutation when audit scores tie the cutoff. Find the hexadecimal code in `--details` or the JSON field `tie_seed_used`. Use `check --tie-seed` with the same rows or put the code in a replay plan's `tie_seed` field. A supplied code produces `tie_mode: "replay"` and a null `exact_alarm_size` in new plans. Product-rule reports also expose the legacy `exact_product_size` field. The size guarantee averages over independent tie draws.
+```sh
+shasum -a 256 audit-plan.json > audit-plan.sha256
+```
+
+Use the recorded digest when you run the audit.
+
+```sh
+conformal-batch-audit audit --plan audit-plan.json \
+  --plan-sha256 "$(cut -d ' ' -f 1 audit-plan.sha256)" \
+  --calibration examples/calibration.csv --batch examples/clustered.csv --details
+```
+
+## Choose what raises an alert
+
+New plans record the analysis mode and alarm rule. Add `--closed` to the `plan` command to count cutoff ties as covered, or `--alarm-rule count` to use the count p-value for the decision. The defaults are randomized ties and product fusion. The report identifies the decision rule. Use `--details` for the other p-values. Under closed endpoints, any window in the report describes the literal misses and the combined decision uses the conservative bound. For machine use, `alert` and `exact_alarm_size` describe the chosen rule in a new plan. Legacy plans expose the product decision as `product_alert`.
+
+```sh
+conformal-batch-audit plan --n-calibration 39 --rank 36 \
+  --batch-size 40 --windows 4,7 --alarm-rule count > count-plan.json
+conformal-batch-audit audit --plan count-plan.json \
+  --calibration examples/calibration.csv --batch examples/clustered.csv
+```
+
+## Read exact values in JSON
+
+The [score plan example](#save-a-plan-for-score-files) runs the audit with `--json`.
 
 In JSON, `exact` stores the rational used in the alarm comparison. Ordinary rational strings use decimal integers. A very large rational uses hexadecimal integer components and declares `exact_encoding: "hex"` next to `exact`. Size fields similarly use `exact_alarm_size_encoding` or `exact_product_size_encoding`. The `alpha` field accepts exact fractions and can store a larger one as a self-identifying `0xNUM/0xDEN` string. When a positive p-value rounds to zero in binary64, the JSON gives a null `value` and a nonzero decimal `scientific` string. The text report shows the exact decision p-value if its usual display would change the apparent comparison with alpha.
+
+## Locate missed predictions
+
+Pass `--misses-output FILE` to `check` or `audit` to write one CSV row per prediction. The UTF-8 CSV keeps the original columns and adds `row_number` (one-based prediction order) and `missed` (`true` or `false`). Interval batches also add `calibrated_lower`, `calibrated_upper`, and `actual_y`. If a new name is already in use, the added column gets a suffix such as `_2`.
+
+The strongest window shows endpoints from the first unique match among `timestamp`, `time`, and `id`, in that order. Use `--id-column` to select another column with a value on every row. Column matching ignores case and surrounding spaces. With randomized ties, a value at a calibrated endpoint can be marked missed.
+
+Run this example from the root of the cloned repository. The batch contains synthetic feeder load readings in kW.
+
+```sh
+conformal-batch-audit check --intervals --closed --coverage 0.9 --windows 3,4 \
+  --calibration examples/interval-calibration.csv --batch examples/feeder-batch.csv \
+  --id-column reading_id --misses-output feeder-misses.csv
+```
+
+```text
+ALERT: Count and clustering p-value upper bound = 0.0046807862 (limit 0.05). Review examples/feeder-batch.csv.
+Batch: 4/12 missed (66.7% covered).
+Windows checked: 3, 4 rows.
+Strongest window: rows 5–8, 4 misses (reading_id: F07-20250116-0400 to F07-20250116-0700).
+Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.
+```
+
+## From Python
+
+```python
+from conformal_batch_audit import AuditPlan, ExactAudit, score_batch
+
+calibration_scores = range(1, 40)
+batch_scores = [0] * 12 + [40] * 6 + [0] * 22
+plan = AuditPlan(n_calibration=39, rank=36, batch_size=40, windows=(4, 7))
+scored = score_batch(calibration_scores, batch_scores, plan)
+result = ExactAudit(plan).evaluate(scored.misses)
+print(result.miss_count, float(result.p_product))   # 6 4.429638996733302e-05
+```
+
+All p-values are exact `Fraction` objects.
 
 For Python use, create an `AuditPlan`, build `ExactAudit(plan)` once, and pass an ordered binary word to `evaluate`. Use `score_batch(calibration_scores, audit_scores, plan)` to construct that word while checking both score counts against the same plan. The integer `rank=` form supports standalone scoring and checks the rank against the supplied calibration scores. The result reports exact `Fraction` values and one-based inclusive window coordinates. Reuse the null table for words from the same design. Build a fresh audit if the plan changes.
 
 If equality at the cutoff always means covered, create the plan with `--closed` or use `score_closed_batch(audit, calibration_scores, audit_scores)` in Python. The closed audit returns the literal misses, a conservative count p-value and a conservative product p-value bound. It finds the exact maximum p-value over all compatible tie completions by checking window feasibility at each possible miss total. The CLI leaves the attained null size field null in closed mode and rejects replay seeds. [Proof and exact examples](../paper/method.md#closed-endpoints)
+
+## Compare batches in your browser
+
+Open [`docs/index.html`](index.html) from a local clone to compare the two example batches.
+
+![Two batches of 40 predictions with six misses each. The misses are spread out in one and consecutive in the other.](figures/audit-example.png)
+
+Both batches miss 6 of 40. Only the second raises an alert.
+
+## Check the browser tables and research reports
+
+For Node.js browser parity, run `make browser-check`. For research report checks, run `make research-check`.
+
+See the [method](../paper/method.md) and the [independent checks](../validation/README.md).
