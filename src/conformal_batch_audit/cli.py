@@ -10,6 +10,7 @@ import json
 import math
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 from typing import Iterator, NamedTuple, Optional, Sequence, TextIO, Union, cast
 
 from . import AuditPlan, ExactAudit, score_batch, score_closed_batch
@@ -23,6 +24,8 @@ _ASCII_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[
 _GROUPED_DECIMAL = re.compile(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?")
 _INTERVAL_COLUMNS = ("y", "lower", "upper")
 _INTERVAL_PRECISION = 1000
+_ID_COLUMNS = ("timestamp", "time", "id")
+_CSV_FIELD_PADDING = re.compile(r'(?: *"(?:[^"]|"")*"|( *)[^,\r\n]*)(?:,|\r\n|\r|\n|\Z)')
 _DECIMAL_RATIO = re.compile(r"[+-]?[0-9]+\s*/\s*[0-9]+")
 _HEX_RATIO = re.compile(r"[+-]?0[xX][0-9a-fA-F]+\s*/\s*0[xX][0-9a-fA-F]+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -37,6 +40,52 @@ class _AnalysisSettings(NamedTuple):
     alarm_rule: str
     input_format: str = "score"
     coverage: Optional[str] = None
+
+
+class _BatchRecord(NamedTuple):
+    location: str
+    fields: list[str]
+    values: tuple[Decimal, ...]
+
+
+class _BatchRecords:
+    def __init__(self, id_column: Optional[str], export: bool):
+        self.id_column = id_column
+        self.export = export
+        self.header: list[str] = []
+        self.rows: list[_BatchRecord] = []
+        self.ids: list[str] = []
+        self.id_index: Optional[int] = None
+        self.id_label = ""
+
+    def set_header(self, path: Path, line: int, fields: list[str], header: list[str]) -> None:
+        self.header = fields
+        if self.id_column is None:
+            for name in _ID_COLUMNS:
+                if header.count(name) == 1:
+                    self.id_index = header.index(name)
+                    self.id_label = name
+                    break
+            return
+
+        name = self.id_column.strip().casefold()
+        location = f"{path}: line {line}, column {name!r}"
+        if not name or name not in header:
+            raise ValueError(f"{location}: ID column not found; use a column from the batch header")
+        if header.count(name) > 1:
+            raise ValueError(f"{location}: ambiguous ID column; rename the matching columns")
+        self.id_index = header.index(name)
+        self.id_label = fields[self.id_index].strip()
+
+    def add_row(self, location: str, fields: list[str], values: tuple[Decimal, ...]) -> None:
+        if self.id_index is not None:
+            identifier = fields[self.id_index]
+            if self.id_column is not None and not identifier.strip():
+                name = self.id_column.strip().casefold()
+                raise ValueError(f"{location}, column {name!r}: missing ID; enter a record identifier")
+            self.ids.append(identifier)
+        if self.export:
+            self.rows.append(_BatchRecord(location, fields, values))
 
 
 def parse_alpha(value: str) -> Fraction:
@@ -61,17 +110,23 @@ def parse_alpha(value: str) -> Fraction:
     return alpha
 
 
-def _csv_rows(path: Path, file: TextIO) -> Iterator[tuple[int, list[str]]]:
+def _csv_rows(
+    path: Path, file: TextIO, *, preserve_padding: bool = False,
+) -> Iterator[tuple[int, list[str], list[str]]]:
     physical_line = ""
+    record_lines: list[str] = []
 
     def track_lines() -> Iterator[str]:
         nonlocal physical_line
         for physical_line in file:
+            if preserve_padding:
+                record_lines.append(physical_line)
             yield physical_line
 
     reader = csv.reader(track_lines(), strict=True, skipinitialspace=True)
     while True:
         line = reader.line_num + 1
+        record_lines.clear()
         try:
             row = next(reader)
         except StopIteration:
@@ -80,7 +135,13 @@ def _csv_rows(path: Path, file: TextIO) -> Iterator[tuple[int, list[str]]]:
             raise ValueError(f"{path}: line {line}: invalid CSV ({error}); check the quoting and separators") from error
         # An empty quoted cell is a field. Only skip blank physical lines.
         if row and (reader.line_num != line or physical_line.strip()):
-            yield line, row
+            original = row
+            if preserve_padding:
+                # Restore spaces on unquoted fields for export. The reader
+                # also accepts spaces before a quoted field as CSV syntax.
+                padding = _CSV_FIELD_PADDING.finditer("".join(record_lines))
+                original = [(match[1] or "") + field for field, match in zip(row, padding)]
+            yield line, row, original
 
 
 def _csv_decimal(literal: str, location: str) -> Decimal:
@@ -101,9 +162,10 @@ def _csv_decimal(literal: str, location: str) -> Decimal:
 
 def _csv_values(
     path: Path, file: TextIO, columns: tuple[str, ...], *, unique_headers: bool = False,
+    records: Optional[_BatchRecords] = None,
 ) -> Iterator[tuple[str, tuple[Decimal, ...]]]:
-    rows = _csv_rows(path, file)
-    header_line, fields = next(rows, (1, []))
+    rows = _csv_rows(path, file, preserve_padding=records is not None and records.export)
+    header_line, fields, original = next(rows, (1, [], []))
     header = [field.strip().casefold() for field in fields]
     for name in columns:
         occurrences = header.count(name)
@@ -118,9 +180,11 @@ def _csv_values(
                 raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header; rename one column")
             seen.add(name)
     indices = [header.index(name) for name in columns]
+    if records is not None:
+        records.set_header(path, header_line, original, header)
 
     line = header_line
-    for line, row in rows:
+    for line, row, original in rows:
         location = f"{path}: line {line}"
         if len(row) < len(header):
             name = header[len(row)]
@@ -130,18 +194,25 @@ def _csv_values(
             raise ValueError(f"{location}, column {len(header) + 1}: extra field; quote values with commas")
         values = tuple(_csv_decimal(row[index], f"{location}, column {name!r}")
                        for name, index in zip(columns, indices))
+        if records is not None:
+            records.add_row(location, original, values)
         yield location, values
     if line == header_line:
         raise ValueError(f"{path}: line {header_line}: expected at least one data row below the header")
 
 
-def _parse_scores(path: Path, file: TextIO) -> list[Decimal]:
-    return [score for _, (score,) in _csv_values(path, file, ("score",), unique_headers=True)]
+def _parse_scores(path: Path, file: TextIO, records: Optional[_BatchRecords] = None) -> list[Decimal]:
+    return [score for _, (score,) in _csv_values(path, file, ("score",), unique_headers=True, records=records)]
 
 
-def read_scores(path: Path) -> list[Decimal]:
+def read_scores(path: Path, *, records: Optional[_BatchRecords] = None) -> list[Decimal]:
     with path.open(encoding="utf-8-sig", newline="") as file:
-        return _parse_scores(path, file)
+        return _parse_scores(path, file, records)
+
+
+def _interval_context() -> Context:
+    return Context(prec=_INTERVAL_PRECISION, Emin=MIN_EMIN, Emax=MAX_EMAX,
+                   traps=[Inexact, InvalidOperation, Overflow])
 
 
 def _interval_difference(context: Context, left: Decimal, right: Decimal, location: str) -> Decimal:
@@ -152,13 +223,12 @@ def _interval_difference(context: Context, left: Decimal, right: Decimal, locati
                          f"({_INTERVAL_PRECISION} significant digits)") from error
 
 
-def _parse_intervals(path: Path, file: TextIO) -> list[Decimal]:
+def _parse_intervals(path: Path, file: TextIO, records: Optional[_BatchRecords] = None) -> list[Decimal]:
     """Parse ordered signed distances from outcomes to their base intervals."""
     # Bound the work for extreme exponents while preserving exact score ties.
-    context = Context(prec=_INTERVAL_PRECISION, Emin=MIN_EMIN, Emax=MAX_EMAX,
-                      traps=[Inexact, InvalidOperation, Overflow])
+    context = _interval_context()
     scores = []
-    for location, (y, lower, upper) in _csv_values(path, file, _INTERVAL_COLUMNS):
+    for location, (y, lower, upper) in _csv_values(path, file, _INTERVAL_COLUMNS, records=records):
         if lower > upper:
             raise ValueError(f"{location}, column 'upper': must be greater than or equal to lower")
         scores.append(max(_interval_difference(context, lower, y, f"{location}, column 'lower'"),
@@ -166,13 +236,14 @@ def _parse_intervals(path: Path, file: TextIO) -> list[Decimal]:
     return scores
 
 
-def read_intervals(path: Path) -> list[Decimal]:
+def read_intervals(path: Path, *, records: Optional[_BatchRecords] = None) -> list[Decimal]:
     with path.open(encoding="utf-8-sig", newline="") as file:
-        return _parse_intervals(path, file)
+        return _parse_intervals(path, file, records)
 
 
 def _read_fingerprinted_input(
     path: Path, input_format: str, expected: Optional[str] = None,
+    *, records: Optional[_BatchRecords] = None,
 ) -> tuple[list[Decimal], str]:
     # Verify and parse the same bytes so a replacement during audit cannot
     # cause us to score a different file from the one whose digest we checked.
@@ -182,7 +253,7 @@ def _read_fingerprinted_input(
         raise ValueError(f"{path}: SHA-256 does not match the frozen plan")
     parse = _parse_intervals if input_format == "intervals" else _parse_scores
     with StringIO(content.decode("utf-8-sig"), newline="") as file:
-        return parse(path, file), digest
+        return parse(path, file, records), digest
 
 
 def parse_tie_seed(value: object) -> Optional[int]:
@@ -409,7 +480,14 @@ def _format_probability(result: dict) -> str:
     return format(result["value"], ".8g")
 
 
-def print_report(report: dict, batch: Path, *, alert: bool, details: bool = False) -> None:
+def _one_line(value: str) -> str:
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in value.strip()) or "(blank)"
+
+
+def print_report(
+    report: dict, batch: Path, *, alert: bool, details: bool = False,
+    records: Optional[_BatchRecords] = None,
+) -> None:
     plan = report["plan"]
     alarm_rule = plan.get("alarm_rule", "product")
     verdict = "ALERT" if alert else "No alert"
@@ -440,7 +518,12 @@ def print_report(report: dict, batch: Path, *, alert: bool, details: bool = Fals
     else:
         start, end, misses = report["strongest_window"]
         noun = "miss" if misses == 1 else "misses"
-        print(f"Strongest window: rows {start}–{end}, {misses} {noun}.")
+        endpoints = ""
+        if records is not None and records.ids:
+            label = _one_line(records.id_label)
+            first, last = (_one_line(records.ids[index - 1]) for index in (start, end))
+            endpoints = f" ({label}: {first} to {last})"
+        print(f"Strongest window: rows {start}–{end}, {misses} {noun}{endpoints}.")
     if replay:
         print("Scope: replay only. The fresh-draw false-alarm guarantee does not apply.")
     else:
@@ -467,6 +550,73 @@ def print_report(report: dict, batch: Path, *, alert: bool, details: bool = Fals
             verified.append("both input files")
         if verified:
             print(f"SHA-256 verified for {' and '.join(verified)}.")
+
+
+def _export_headers(fields: list[str], intervals: bool) -> list[str]:
+    used = {name.strip().casefold() for name in fields}
+    appended = ["row_number", "missed"]
+    if intervals:
+        appended.extend(("calibrated_lower", "calibrated_upper", "actual_y"))
+    headers = fields.copy()
+    for name in appended:
+        candidate, number = name, 2
+        while candidate in used:
+            candidate = f"{name}_{number}"
+            number += 1
+        headers.append(candidate)
+        used.add(candidate)
+    return headers
+
+
+def _calibrated_value(
+    context: Context, value: Decimal, adjustment: Decimal, location: str, column: str,
+) -> Decimal:
+    if not adjustment:
+        return value
+    try:
+        return context.add(value, adjustment)
+    except DecimalException as error:
+        raise ValueError(f"{location}, column {column!r}: calibrated bound exceeds the exact decimal range "
+                         f"({_INTERVAL_PRECISION} significant digits); rescale both CSV files") from error
+
+
+def _write_misses(
+    path: Path, records: _BatchRecords, report: dict, input_format: str, inputs: Sequence[Path],
+) -> None:
+    destination = path.resolve()
+    exists = destination.exists()
+    if any(destination == source.resolve() or (exists and destination.samefile(source)) for source in inputs):
+        raise ValueError(f"{path}: misses output matches an input file; choose a different output file")
+
+    intervals = input_format == "intervals"
+    # The report preserves decimal cutoffs that cannot round-trip as a float.
+    cutoff = Decimal(str(report["threshold"])) if intervals else None
+    misses = set(report["miss_positions"])
+    context = _interval_context()
+    temporary = None
+    try:
+        # Publish only after the full export is written, even if a bound fails.
+        with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", newline="", delete=False) as file:
+            temporary = Path(file.name)
+            writer = csv.writer(file)
+            writer.writerow(_export_headers(records.header, intervals))
+            for index, record in enumerate(records.rows, 1):
+                row = [*record.fields, index, "true" if index in misses else "false"]
+                if cutoff is not None:
+                    y, lower, upper = record.values
+                    row.extend((
+                        _calibrated_value(context, lower, cutoff.copy_negate(), record.location, "lower"),
+                        _calibrated_value(context, upper, cutoff, record.location, "upper"),
+                        y,
+                    ))
+                writer.writerow(row)
+        temporary.replace(path)
+        temporary = None
+    except OSError as error:
+        raise ValueError(f"{path}: cannot write misses output ({error.strerror}); choose a writable file") from error
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def parse_coverage(value: str) -> Fraction:
@@ -547,20 +697,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     quick.add_argument("--closed", action="store_true", help="count cutoff ties as covered")
     quick.add_argument("--tie-seed", help="optional hexadecimal code for replaying tied scores")
     for evaluator in (audit, quick):
+        evaluator.add_argument("--misses-output", type=Path, metavar="FILE",
+                               help="write every batch row with its miss flag and any calibrated interval")
+        evaluator.add_argument("--id-column", metavar="COLUMN",
+                               help="batch column for window endpoints (default: timestamp, time, or id)")
         output = evaluator.add_mutually_exclusive_group()
         output.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
         output.add_argument("--details", action="store_true", help="show diagnostics and verification details")
     args = parser.parse_args(argv)
 
     try:
+        if args.command in ("check", "audit"):
+            records = _BatchRecords(args.id_column, args.misses_output is not None)
         if args.command == "check":
+            input_format = "intervals" if args.intervals else "score"
             read_input = read_intervals if args.intervals else read_scores
-            calibration, batch = read_input(args.calibration), read_input(args.batch)
+            calibration = read_input(args.calibration)
+            batch = read_input(args.batch, records=records)
             plan = direct_plan(len(calibration), len(batch), parse_coverage(args.coverage),
                                parse_windows(args.windows))
             preflight_plan(plan)
             settings = _AnalysisSettings("closed" if args.closed else "randomized", "product",
-                                         "intervals" if args.intervals else "score", args.coverage.strip())
+                                         input_format, args.coverage.strip())
             report = score_report(plan, parse_alpha(args.alpha), parse_tie_seed(args.tie_seed),
                                   calibration, batch, settings=settings)
         elif args.command == "plan":
@@ -597,19 +755,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             input_format = settings.input_format if settings is not None else "score"
             if digests is None:
                 read_input = read_intervals if input_format == "intervals" else read_scores
-                calibration, batch = read_input(args.calibration), read_input(args.batch)
+                calibration = read_input(args.calibration)
+                batch = read_input(args.batch, records=records)
             else:
                 calibration, _ = _read_fingerprinted_input(args.calibration, input_format, digests["calibration"])
-                batch, _ = _read_fingerprinted_input(args.batch, input_format, digests["batch"])
+                batch, _ = _read_fingerprinted_input(args.batch, input_format, digests["batch"], records=records)
             report = score_report(plan, alpha, tie_seed, calibration, batch,
                                   closed=args.closed, input_sha256=digests, settings=settings)
             if expected_sha256 is not None:
                 report["plan_sha256"] = expected_sha256
+        if args.misses_output is not None:
+            inputs = [args.calibration, args.batch]
+            if args.command == "audit":
+                inputs.append(args.plan)
+            _write_misses(args.misses_output, records, report, input_format, inputs)
         alert = report["alert"] if "alert" in report else report["product_alert"]
         if args.json:
             print(json.dumps(report, indent=2, allow_nan=False))
         else:
-            print_report(report, args.batch, alert=alert, details=args.details)
+            print_report(report, args.batch, alert=alert, details=args.details, records=records)
         return int(alert)
     except (ValueError, TypeError, OSError, csv.Error) as error:
         parser.error(str(error))

@@ -66,11 +66,33 @@ conformal-batch-audit audit --plan interval-plan.json \
 ALERT: Count and clustering p-value upper bound = 0.0018075046 (limit 0.05). Review examples/interval-batch.csv.
 Batch: 4/12 missed (66.7% covered).
 Windows checked: 3, 4 rows.
-Strongest window: rows 5–8, 4 misses.
+Strongest window: rows 5–8, 4 misses (timestamp: 2025-01-15T04:00:00Z to 2025-01-15T07:00:00Z).
 Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.
 ```
 
 Omit `--intervals` in `plan` for score files, or use `check --intervals` for a direct check. Use a known cutoff rank with `plan --rank` in place of `--coverage`. The [plan guide](docs/details.md) covers replay codes, optional file verification, and JSON fields.
+
+## Locate missed predictions
+
+Pass `--misses-output FILE` to `check` or `audit` to write one CSV row per prediction. The UTF-8 CSV keeps the original columns and adds `row_number` (one-based prediction order) and `missed` (`true` or `false`). Interval batches also add `calibrated_lower`, `calibrated_upper`, and `actual_y`. If a new name is already in use, the added column gets a suffix such as `_2`.
+
+The strongest window shows endpoints from the first unique match among `timestamp`, `time`, and `id`, in that order. Use `--id-column` to select another column with a value on every row. Column matching ignores case and surrounding spaces. With randomized ties, a value at a calibrated endpoint can be marked missed.
+
+Run this example from the root of the cloned repository. The batch contains synthetic feeder load readings in kW.
+
+```sh
+conformal-batch-audit check --intervals --closed --coverage 0.9 --windows 3,4 \
+  --calibration examples/interval-calibration.csv --batch examples/feeder-batch.csv \
+  --id-column reading_id --misses-output feeder-misses.csv
+```
+
+```text
+ALERT: Count and clustering p-value upper bound = 0.0046807862 (limit 0.05). Review examples/feeder-batch.csv.
+Batch: 4/12 missed (66.7% covered).
+Windows checked: 3, 4 rows.
+Strongest window: rows 5–8, 4 misses (reading_id: F07-20250116-0400 to F07-20250116-0700).
+Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.
+```
 
 ## From Python
 
