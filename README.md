@@ -38,43 +38,31 @@ Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties are bro
 ```
 
 A miss means the prediction interval or set did not contain the outcome.
-The p-value on the first line makes the decision.
-The strongest window locates all six misses in rows 13–19, counting from 1.
 
 ## More commands
 
-| Task | Commands and examples |
+Run these commands from the cloned repository root after the [install steps](#install).
+Select a task for the full example and its output.
+
+| Task | Command |
 | --- | --- |
-| Check spread-out misses or change coverage, windows, and the alert limit | [Run a score check](docs/details.md#check-score-files) |
-| Plan and run a closed interval audit | [Save the interval plan, then run the audit](docs/details.md#plan-a-check-for-prediction-intervals) |
-| Set a cutoff rank and record the input files | [Save and run a score plan](docs/details.md#save-a-plan-for-score-files) |
-| Verify a saved score plan | [Record and check the plan digest](docs/details.md#verify-a-saved-plan) |
-| Raise an alert based on miss count | [Choose the alert rule](docs/details.md#choose-what-raises-an-alert) |
-| Show diagnostics and replay cutoff ties | [Read diagnostics and replay ties](docs/details.md#read-diagnostics-and-replay-ties) |
-| Get exact values and window IDs in JSON | [Read JSON fields](docs/details.md#read-exact-values-in-json) |
-| Export miss flags and label the strongest window | [Export the flags](docs/details.md#locate-missed-predictions) |
-| Use the audit in Python | [Run the Python example](docs/details.md#from-python) |
-| Check real day-ahead demand forecasts | [New England electricity demand](docs/case-isne.md) |
-| Report issued coverage or collect daily audits | [Review issued intervals](docs/details.md#review-issued-intervals), [Summarize daily audits](docs/details.md#summarize-daily-audits) |
-| Summarize issued coverage by day | [Run the two-day example](docs/details.md#summarize-issued-intervals-by-day) |
-| Compare batches in a browser | [40-row interactive example](docs/details.md#compare-batches-in-your-browser) |
+| [Check score files](docs/details.md#check-score-files) | `conformal-batch-audit check --help` |
+| [Plan a closed interval audit](docs/details.md#plan-a-check-for-prediction-intervals) | `conformal-batch-audit plan --help` |
+| [Set a score cutoff rank](docs/details.md#save-a-plan-for-score-files) | `conformal-batch-audit plan --n-calibration 39 --rank 36 --batch-size 40` |
+| [Review issued intervals](docs/details.md#review-issued-intervals) | `conformal-batch-audit review-intervals --help` |
+| [Summarize issued intervals by day](docs/details.md#summarize-issued-intervals-by-day) | `conformal-batch-audit summarize-intervals --help` |
+| [Summarize daily audits](docs/details.md#summarize-daily-audits) | `conformal-batch-audit summarize-audits --help` |
+| [Audit real demand forecasts](docs/case-isne.md) | `conformal-batch-audit audit --help` |
+
+The [usage guide](docs/details.md) lists all commands with example output.
 
 ## Input format
 
-- Use two distinct UTF-8 CSV files and keep the batch in prediction order.
-- Use a `score` column with finite values. A larger score means a worse fit.
-- For intervals, use `y`, `lower`, and `upper` in both files.
-- Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed.
-- Use `.` as the decimal point and quote numbers with thousands commas, such as `"1,250.5"`.
+See the [CSV input rules](docs/details.md#input-format) for score and interval files.
 
 ## Limits
 
-- The false-alarm rate averages over calibration and the batch. For a deployed cutoff
-  and a time series with correlated errors, use the results as descriptions of the batch.
-- For a fixed number of batches sharing one calibration set, see [calibration reuse](validation/r3_reuse.md).
-- Large batches and wide windows can exceed the exact table budget. Check your design with `plan`. See the [scale benchmark](validation/benchmark.md).
-- Sorting by anything related to the scores can invalidate the clustering test.
-- Adding a miss can raise the combined p-value because the clustering test is conditional on the count. The count test alone never does this.
+See the [audit limits](docs/details.md#limits) for calibration reuse, batch order, and scale.
 
 ## Tests
 

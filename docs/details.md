@@ -2,12 +2,17 @@
 
 Run these commands from the root of the cloned repository. Follow the
 [install steps](../README.md#install) first.
+Pass `--help` to a subcommand to print its usage and options.
+
+## Input format
+
+- Use two distinct UTF-8 CSV files and keep the batch in prediction order.
+- Use a `score` column with finite values. A larger score means a worse fit.
+- For intervals, use `y`, `lower`, and `upper` in both files.
+- Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed.
+- Use `.` as the decimal point and quote numbers with thousands commas, such as `"1,250.5"`. Convert decimal commas before export.
 
 ## Check score files
-
-Prepare two distinct UTF-8 CSV files with a `score` column. Scores must be finite. A larger score means a worse fit. Keep the batch in prediction order. Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed.
-
-Follow the [CSV number format](../README.md#input-format) for scores and interval values. If your source uses decimal commas, convert them to `.` before export.
 
 The [README example](../README.md#check-a-batch-of-scores) checks the clustered batch.
 
@@ -16,6 +21,14 @@ Try `examples/dispersed.csv` with the same settings. Window coordinates start at
 ```sh
 conformal-batch-audit check --calibration examples/calibration.csv \
   --batch examples/dispersed.csv --coverage 0.9 --windows 4,7 --alpha 0.05
+```
+
+```text
+No alert: Count and clustering p = 0.37468156 (limit 0.05). Review examples/dispersed.csv.
+Batch: 6/40 missed (85.0% covered).
+Windows checked: 4, 7 rows.
+No window stands out for clustering.
+Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties are broken at random.
 ```
 
 | Option | Meaning |
@@ -43,6 +56,20 @@ conformal-batch-audit check --calibration examples/calibration.csv \
   --batch examples/dispersed.csv --coverage 0.25 --tie-seed 0x1 --details
 ```
 
+```text
+No alert: Count and clustering p = 0.99955826 (limit 0.05). Review examples/dispersed.csv.
+Batch: 7/40 missed (82.5% covered).
+Windows checked: 4, 7 rows.
+Strongest window: rows 37–40, 2 misses.
+Scope: replay only. The fresh-draw false-alarm guarantee does not apply.
+Cutoff score: 0.25.
+  count (diagnostic)     p = 0.99999998
+  scan (diagnostic)      p = 0.99085239
+  min (diagnostic)       p = 0.99869658
+  iid (comparison only)  p = 1
+Tie replay code: 0x1
+```
+
 ## Plan a check for prediction intervals
 
 Create `interval-plan.json` with the `plan` command below. Provide `y`, `lower`, and `upper` in both CSVs. The bounds must come from the same predictor before conformal calibration. The tool scores each row as `max(lower - y, y - upper)` and uses cutoff `q` to form `[lower - q, upper + q]`.
@@ -68,9 +95,33 @@ Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count a
 
 Omit `--intervals` in `plan` for score files, or use `check --intervals` for a direct check. Use a known cutoff rank with `plan --rank` in place of `--coverage`. The [plan guide](#save-a-plan-for-score-files) covers replay codes, optional file verification, and JSON fields.
 
+See the [real demand forecast audit](case-isne.md) for a complete example with hourly data.
+
 ## Save a plan for score files
 
-Create `audit-plan.json` with the `plan` command below. Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Follow the [CSV input rules](#check-score-files). Use `plan --intervals` to freeze `y`, `lower`, and `upper` as the input columns instead. The plan records `input_format: "intervals"` for `audit` to select the parser. Plans without this field use score CSVs. Scientific notation is accepted. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
+Print a design with a fixed cutoff rank and the default windows.
+
+```sh
+conformal-batch-audit plan --n-calibration 39 --rank 36 --batch-size 40
+```
+
+```json
+{
+  "n_calibration": 39,
+  "rank": 36,
+  "batch_size": 40,
+  "windows": [
+    4,
+    7
+  ],
+  "alpha": "1/20",
+  "tie_seed": null,
+  "analysis_mode": "randomized",
+  "alarm_rule": "product"
+}
+```
+
+Create `audit-plan.json` with the `plan` command below. Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Follow the [CSV input rules](#input-format). Use `plan --intervals` to freeze `y`, `lower`, and `upper` as the input columns instead. The plan records `input_format: "intervals"` for `audit` to select the parser. Plans without this field use score CSVs. Scientific notation is accepted. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
 
 ```sh
 conformal-batch-audit plan --n-calibration 39 --rank 36 \
@@ -78,6 +129,15 @@ conformal-batch-audit plan --n-calibration 39 --rank 36 \
   --calibration examples/calibration.csv --batch examples/clustered.csv > audit-plan.json
 conformal-batch-audit audit --plan audit-plan.json \
   --calibration examples/calibration.csv --batch examples/clustered.csv --json
+```
+
+The audit exits with code 1. This is the `product` entry under `p_values`.
+
+```json
+{
+  "exact": "591875634602496/13361712659631693665",
+  "value": 4.429638996733302e-05
+}
 ```
 
 The plan freezes sizes and evaluation settings. The CLI checks the exact scan workspace before writing it. To create a design-only plan, omit both paths. Supplying both input paths adds `input_sha256` to the plan, binding the complete bytes of the assembled files, including row order and line endings. The audit verifies those bytes before evaluation, rejects repeated JSON keys and checks both row counts. Attaching hashes after outcomes arrive only checks byte equality. Freeze the design and order rule separately before outcomes arrive. Successful verification appears in `audit --details`.
@@ -106,6 +166,12 @@ conformal-batch-audit audit --plan audit-plan.json \
   --calibration examples/calibration.csv --batch examples/clustered.csv --details
 ```
 
+The audit still raises an alert. The last line confirms verification.
+
+```text
+SHA-256 verified for the saved plan and both input files.
+```
+
 ## Choose what raises an alert
 
 Create `count-plan.json` with the `plan` command below. New plans record the analysis mode and alarm rule. Add `--closed` to the `plan` command to count cutoff ties as covered, or `--alarm-rule count` to use the count p-value for the decision. The defaults are randomized ties and product fusion. The report identifies the decision rule. Use `--details` for the other p-values. Under closed endpoints, any window in the report describes the literal misses and the combined decision uses the conservative bound. For machine use, `alert` and `exact_alarm_size` describe the chosen rule in a new plan. Legacy plans expose the product decision as `product_alert`.
@@ -117,6 +183,14 @@ conformal-batch-audit audit --plan count-plan.json \
   --calibration examples/calibration.csv --batch examples/clustered.csv
 ```
 
+```text
+No alert: Miss count p = 0.25346762 (limit 0.05). Review examples/clustered.csv.
+Batch: 6/40 missed (85.0% covered).
+Windows checked: 4, 7 rows.
+Strongest window: rows 13–19, 6 misses.
+Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties are broken at random.
+```
+
 ## Read exact values in JSON
 
 Use the bundled feeder example to see exact p-values and original window IDs.
@@ -125,6 +199,17 @@ Use the bundled feeder example to see exact p-values and original window IDs.
 conformal-batch-audit check --intervals --closed --coverage 0.9 --windows 3,4 \
   --calibration examples/interval-calibration.csv --batch examples/feeder-batch.csv \
   --id-column reading_id --json
+```
+
+The audit exits with code 1. The `p_values.product_bound.exact` field is `6291/1344005`.
+This is the `strongest_window_endpoints` entry.
+
+```json
+{
+  "column": "reading_id",
+  "start_id": "F07-20250116-0400",
+  "end_id": "F07-20250116-0700"
+}
 ```
 
 In JSON, `exact` stores the rational used in the alarm comparison. Ordinary rational strings use decimal integers. A very large rational uses hexadecimal integer components and declares `exact_encoding: "hex"` next to `exact`. Size fields similarly use `exact_alarm_size_encoding` or `exact_product_size_encoding`. The `alpha` field accepts exact fractions and can store a larger one as a self-identifying `0xNUM/0xDEN` string. When a positive p-value rounds to zero in binary64, the JSON gives a null `value` and a nonzero decimal `scientific` string. The text report shows the exact decision p-value if its usual display would change the apparent comparison with alpha.
@@ -259,8 +344,12 @@ batch_scores = [0] * 12 + [40] * 6 + [0] * 22
 plan = AuditPlan(n_calibration=39, rank=36, batch_size=40, windows=(4, 7))
 scored = score_batch(calibration_scores, batch_scores, plan)
 result = ExactAudit(plan).evaluate(scored.misses)
-print(result.miss_count, float(result.p_product))   # 6 4.429638996733302e-05
+print(result.miss_count, float(result.p_product))
 PY
+```
+
+```text
+6 4.429638996733302e-05
 ```
 
 All p-values are exact `Fraction` objects.
@@ -271,9 +360,21 @@ If equality at the cutoff always means covered, create the plan with `--closed` 
 
 ## Compare batches in your browser
 
-Open [`docs/index.html`](index.html) from a local clone to compare the two example batches.
+Open [`docs/index.html`](index.html) in a browser. On macOS, run this from the clone root.
 
-Both batches miss 6 of 40. Only the clustered batch raises an alert.
+```sh
+open docs/index.html
+```
+
+Select Clustered and Dispersed in the Batch menu. Both show 85.0% coverage (6 misses out of 40). The product test flags Clustered at 5% and does not flag Dispersed.
+
+## Limits
+
+- The false-alarm rate averages over calibration and the batch. For a deployed cutoff and a time series with correlated errors, use the results as descriptions of the batch.
+- For a fixed number of batches sharing one calibration set, see [calibration reuse](../validation/r3_reuse.md).
+- Large batches and wide windows can exceed the exact table budget. Check your design with `plan`. See the [scale benchmark](../validation/benchmark.md).
+- Sorting by anything related to the scores can invalidate the clustering test.
+- Adding a miss can raise the combined p-value because the clustering test is conditional on the count. The count test alone never does this.
 
 ## Check the browser tables and research reports
 
