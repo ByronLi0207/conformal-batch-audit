@@ -18,6 +18,12 @@ python -m pip install .
 
 ## Check a batch of scores
 
+Choose one batch and fix its row order, the score rule, and the window widths before looking at the outcomes.
+The alert assumes that scores from calibration and the batch are jointly exchangeable.
+
+This example raises an alert. `check` and `audit` exit with code 0 for no alert,
+1 for an alert, and 2 for an input or design error.
+
 ```sh
 conformal-batch-audit check --calibration examples/calibration.csv \
   --batch examples/clustered.csv --coverage 0.9
@@ -37,27 +43,18 @@ The strongest window locates all six misses in rows 13–19, counting from 1.
 
 ## More commands
 
-For `check`, `plan`, and `audit`, the table shows the part after
-`conformal-batch-audit`. Follow the links for full commands and examples.
-
-| Task | Command or option | Guide |
-| --- | --- | --- |
-| Check a batch with spread-out misses | `check --batch examples/dispersed.csv` | [Compare score checks](docs/details.md#check-score-files) |
-| Choose coverage, window widths, and an alert limit | `check --coverage 0.9 --windows 4,7 --alpha 0.05` | [Check options](docs/details.md#check-score-files) |
-| Check intervals and cover cutoff ties | `check --intervals --closed` | [Write out the missed rows](docs/details.md#locate-missed-predictions) |
-| Save a plan for intervals | `plan --intervals --closed --n-calibration 19 --batch-size 12` | [Plan an interval check](docs/details.md#plan-a-check-for-prediction-intervals) |
-| Run a saved plan | `audit --plan interval-plan.json` | [Run an interval audit](docs/details.md#plan-a-check-for-prediction-intervals) |
-| Set a cutoff rank and record the input files | `plan --rank 36`, `--calibration`, `--batch` | [Save a plan for scores](docs/details.md#save-a-plan-for-score-files) |
-| Verify a saved plan | `shasum -a 256 audit-plan.json` and `audit --plan-sha256` | [Check a plan digest](docs/details.md#verify-a-saved-plan) |
-| Raise an alert based on miss count | `plan --alarm-rule count` | [Choose the alert rule](docs/details.md#choose-what-raises-an-alert) |
-| Show p-values and the cutoff | `check --details` | [Read diagnostics](docs/details.md#read-diagnostics-and-replay-ties) |
-| Replay a cutoff tie order | `check --tie-seed 0x1` | [Replay ties](docs/details.md#read-diagnostics-and-replay-ties) |
-| Get exact values in JSON | `audit --json` | [Read JSON fields](docs/details.md#read-exact-values-in-json) |
-| Export miss flags and label the strongest window | `check --id-column reading_id --misses-output feeder-misses.csv` | [Export the flags](docs/details.md#locate-missed-predictions) |
-| Use the audit in Python | `python` | [Python example](docs/details.md#from-python) |
-| Compare batches in a browser | `docs/index.html` | [Open the comparison](docs/details.md#compare-batches-in-your-browser) |
-| Check the browser tables | `make browser-check` | [Run the checks](docs/details.md#check-the-browser-tables-and-research-reports) |
-| Check the research reports | `make research-check` | [Run the checks](docs/details.md#check-the-browser-tables-and-research-reports) |
+| Task | Commands and examples |
+| --- | --- |
+| Check spread-out misses or change coverage, windows, and the alert limit | [Run a score check](docs/details.md#check-score-files) |
+| Plan and run a closed interval audit | [Save the interval plan, then run the audit](docs/details.md#plan-a-check-for-prediction-intervals) |
+| Set a cutoff rank and record the input files | [Save and run a score plan](docs/details.md#save-a-plan-for-score-files) |
+| Verify a saved score plan | [Record and check the plan digest](docs/details.md#verify-a-saved-plan) |
+| Raise an alert based on miss count | [Choose the alert rule](docs/details.md#choose-what-raises-an-alert) |
+| Show diagnostics and replay cutoff ties | [Read diagnostics and replay ties](docs/details.md#read-diagnostics-and-replay-ties) |
+| Get exact values and window IDs in JSON | [Read JSON fields](docs/details.md#read-exact-values-in-json) |
+| Export miss flags and label the strongest window | [Export the flags](docs/details.md#locate-missed-predictions) |
+| Use the audit in Python | [Run the Python example](docs/details.md#from-python) |
+| Compare batches in a browser | [Open the comparison](docs/details.md#compare-batches-in-your-browser) |
 
 ## Input format
 
@@ -69,11 +66,9 @@ For `check`, `plan`, and `audit`, the table shows the part after
 
 ## Limits
 
-- Fix the score rule, batch, row order, and window widths before looking at the outcomes.
-- The alert assumes that scores from calibration and the batch are jointly exchangeable.
-  Its false-alarm rate averages over both samples. For a deployed cutoff and a
-  time series with correlated errors, use the results as descriptions of the batch.
-- Use one batch fixed in advance. For a fixed number of batches sharing one calibration set, see [calibration reuse](validation/r3_reuse.md).
+- The false-alarm rate averages over calibration and the batch. For a deployed cutoff
+  and a time series with correlated errors, use the results as descriptions of the batch.
+- For a fixed number of batches sharing one calibration set, see [calibration reuse](validation/r3_reuse.md).
 - Large batches and wide windows can exceed the exact table budget. Check your design with `plan`. See the [scale benchmark](validation/benchmark.md).
 - Sorting by anything related to the scores can invalidate the clustering test.
 - Adding a miss can raise the combined p-value because the clustering test is conditional on the count. The count test alone never does this.
@@ -81,6 +76,7 @@ For `check`, `plan`, and `audit`, the table shows the part after
 ## Tests
 
 Run `make test`. Tests use [uv](https://docs.astral.sh/uv/).
+See the [guide for browser and research checks](docs/details.md#check-the-browser-tables-and-research-reports).
 
 ## License and data
 

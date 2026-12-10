@@ -49,9 +49,10 @@ class _BatchRecord(NamedTuple):
 
 
 class _BatchRecords:
-    def __init__(self, id_column: Optional[str], export: bool):
+    def __init__(self, id_column: Optional[str], export: bool, *, json_output: bool = False):
         self.id_column = id_column
         self.export = export
+        self.preserve_padding = export or (json_output and id_column is not None)
         self.header: list[str] = []
         self.rows: list[_BatchRecord] = []
         self.ids: list[str] = []
@@ -137,7 +138,7 @@ def _csv_rows(
         if row and (reader.line_num != line or physical_line.strip()):
             original = row
             if preserve_padding:
-                # Restore spaces on unquoted fields for export. The reader
+                # Restore spaces on unquoted fields for output. The reader
                 # also accepts spaces before a quoted field as CSV syntax.
                 padding = _CSV_FIELD_PADDING.finditer("".join(record_lines))
                 original = [(match[1] or "") + field for field, match in zip(row, padding)]
@@ -164,7 +165,7 @@ def _csv_values(
     path: Path, file: TextIO, columns: tuple[str, ...], *, unique_headers: bool = False,
     records: Optional[_BatchRecords] = None,
 ) -> Iterator[tuple[str, tuple[Decimal, ...]]]:
-    rows = _csv_rows(path, file, preserve_padding=records is not None and records.export)
+    rows = _csv_rows(path, file, preserve_padding=records is not None and records.preserve_padding)
     header_line, fields, original = next(rows, (1, [], []))
     header = [field.strip().casefold() for field in fields]
     for name in columns:
@@ -700,7 +701,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         evaluator.add_argument("--misses-output", type=Path, metavar="FILE",
                                help="write every batch row with its miss flag and any calibrated interval")
         evaluator.add_argument("--id-column", metavar="COLUMN",
-                               help="batch column for window endpoints (default: timestamp, time, or id)")
+                               help="batch column for window endpoints. Text defaults to timestamp, time, or id. "
+                                    "Set this option to include endpoint IDs in JSON.")
         output = evaluator.add_mutually_exclusive_group()
         output.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
         output.add_argument("--details", action="store_true", help="show diagnostics and verification details")
@@ -708,7 +710,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     try:
         if args.command in ("check", "audit"):
-            records = _BatchRecords(args.id_column, args.misses_output is not None)
+            records = _BatchRecords(args.id_column, args.misses_output is not None, json_output=args.json)
         if args.command == "check":
             input_format = "intervals" if args.intervals else "score"
             read_input = read_intervals if args.intervals else read_scores
@@ -771,6 +773,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             _write_misses(args.misses_output, records, report, input_format, inputs)
         alert = report["alert"] if "alert" in report else report["product_alert"]
         if args.json:
+            window = report["strongest_window"]
+            if args.id_column is not None and window is not None:
+                start, end, _ = window
+                report["strongest_window_endpoints"] = {
+                    "column": records.id_label,
+                    "start_id": records.ids[start - 1],
+                    "end_id": records.ids[end - 1],
+                }
             print(json.dumps(report, indent=2, allow_nan=False))
         else:
             print_report(report, args.batch, alert=alert, details=args.details, records=records)

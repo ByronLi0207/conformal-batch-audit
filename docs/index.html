@@ -65,26 +65,14 @@
         </figcaption>
     </figure>
 
-    <h2 id="validation">Validation against exact enumeration</h2>
-    <p>The browser agrees with the package on 1,385 exact p-values over 277 sequences. The reference checks also compare the two component tests and both joint tests against independent enumeration. The table reports the null probability of a false alarm at the same nominal cutoff for each test.</p>
-    <table class="validation-table">
-        <caption>Table 1. Exact false-alarm rates at the 5% nominal cutoff.</caption>
-        <thead><tr><th scope="col">Test</th><th scope="col">False-alarm rate</th></tr></thead>
-        <tbody id="null-rates"></tbody>
-    </table>
-    <p class="data-note">Sources are <code>validation/exact.json</code> and <code>validation/browser_parity.json</code> in the repository.</p>
+    <p id="validation"><a href="https://github.com/ByronLi0207/conformal-batch-audit/blob/main/validation/browser.md">How the browser results were checked</a></p>
 
     <h2 id="limitations">Limitations of the audit</h2>
     <p>The joint guarantee applies to one prespecified batch under joint exchangeability, averaging over calibration and audit draws and tie breaking. With a fixed cutoff, the scan alone can test placement when audit positions are exchangeable conditional on the count. Repeated looks, model updates, adaptive windows and serial dependence require a separate analysis. The displayed window is descriptive.</p>
     <p>An additional miss can increase the product p-value because the conditional scan uses a different total. The count-only p-value decreases as misses are added. For intervals that always cover cutoff ties, freeze a closed-endpoint plan with <code>plan --closed</code>.</p>
 
-    <h2 id="reproduce">Installation and reproduction</h2>
-    <p>Install from GitHub and clone the repository for the example files. In the checkout, <code>make all</code> regenerates the validation outputs and browser tables.</p>
-    <pre><code>pip install git+https://github.com/ByronLi0207/conformal-batch-audit
-git clone https://github.com/ByronLi0207/conformal-batch-audit
-cd conformal-batch-audit
-conformal-batch-audit check --calibration examples/calibration.csv \
-  --batch examples/clustered.csv --coverage 0.9 --windows 4,7</code></pre>
+    <h2 id="reproduce">Install</h2>
+    <p><a href="https://github.com/ByronLi0207/conformal-batch-audit/blob/main/README.md#install">Installation and example commands</a></p>
 
     <h2 id="references">References</h2>
     <ul>

@@ -67,13 +67,11 @@ Omit `--intervals` in `plan` for score files, or use `check --intervals` for a d
 
 Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Use separate UTF-8 CSVs with a `score` header and finite ASCII decimal values. Use `plan --intervals` to freeze `y`, `lower`, and `upper` as the input columns instead. The plan records `input_format: "intervals"` for `audit` to select the parser. Plans without this field use score CSVs. Scientific notation and quoted thousands grouping are accepted. Larger scores indicate poorer conformity. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
 
-This example uses [uv](https://docs.astral.sh/uv/).
-
 ```sh
-uv run --locked conformal-batch-audit plan --n-calibration 39 --rank 36 \
+conformal-batch-audit plan --n-calibration 39 --rank 36 \
   --batch-size 40 --windows 4,7 --alpha 0.05 \
   --calibration examples/calibration.csv --batch examples/clustered.csv > audit-plan.json
-uv run --locked conformal-batch-audit audit --plan audit-plan.json \
+conformal-batch-audit audit --plan audit-plan.json \
   --calibration examples/calibration.csv --batch examples/clustered.csv --json
 ```
 
@@ -85,7 +83,9 @@ See how to [verify the plan](#verify-a-saved-plan), [replay ties](#read-diagnost
 
 ## Verify a saved plan
 
-Record the output of `shasum -a 256 audit-plan.json` in a separate study record when freezing the plan. Supply its digest as `audit --plan-sha256 DIGEST`. This checks the analysis mode, alarm rule, alpha and any input hashes before scoring. Regenerate older plans with the chosen settings before requiring this check. Existing unverified example plans retain their original behavior.
+First create `audit-plan.json` with the `plan` command in the [score plan example](#save-a-plan-for-score-files).
+
+The digest check verifies the analysis mode, alarm rule, alpha and any input hashes before scoring. Regenerate older plans with the chosen settings before requiring this check. Existing unverified example plans retain their original behavior.
 
 Save the digest when you freeze the plan.
 
@@ -118,13 +118,22 @@ The [score plan example](#save-a-plan-for-score-files) runs the audit with `--js
 
 In JSON, `exact` stores the rational used in the alarm comparison. Ordinary rational strings use decimal integers. A very large rational uses hexadecimal integer components and declares `exact_encoding: "hex"` next to `exact`. Size fields similarly use `exact_alarm_size_encoding` or `exact_product_size_encoding`. The `alpha` field accepts exact fractions and can store a larger one as a self-identifying `0xNUM/0xDEN` string. When a positive p-value rounds to zero in binary64, the JSON gives a null `value` and a nonzero decimal `scientific` string. The text report shows the exact decision p-value if its usual display would change the apparent comparison with alpha.
 
+When there is a strongest window, `strongest_window` gives its first and last row numbers and its miss count. With `--id-column` on `check` or `audit`, `strongest_window_endpoints` also gives `column`, `start_id`, and `end_id`. The IDs use the original CSV strings, including leading zeros. Without a strongest window, `strongest_window` is null and the endpoint field is absent. Add `--json` to the [feeder check](#locate-missed-predictions) to see these fields.
+
 ## Locate missed predictions
 
 Pass `--misses-output FILE` to `check` or `audit` to write one CSV row per prediction. The UTF-8 CSV keeps the original columns and adds `row_number` (one-based prediction order) and `missed` (`true` or `false`). Interval batches also add `calibrated_lower`, `calibrated_upper`, and `actual_y`. If a new name is already in use, the added column gets a suffix such as `_2`.
 
-The strongest window shows endpoints from the first unique match among `timestamp`, `time`, and `id`, in that order. Use `--id-column` to select another column with a value on every row. Column matching ignores case and surrounding spaces. With randomized ties, a value at a calibrated endpoint can be marked missed.
+A calibrated lower bound above the calibrated upper bound represents an empty interval and a miss. For example, a cutoff of `-50` shrinks `[49, 51]` to the empty interval with bounds `99` and `1`. Keep the bounds in their exported order.
 
-Run this example from the root of the cloned repository. The batch contains synthetic feeder load readings in kW.
+```csv
+id,y,lower,upper,row_number,missed,calibrated_lower,calibrated_upper,actual_y
+b1,50,49,51,1,true,99.0,1.0,50
+```
+
+The text report shows endpoints from the first unique match among `timestamp`, `time`, and `id`, in that order. Use `--id-column` to select a column with a value on every row. Column matching ignores case and surrounding spaces. With randomized ties, a value at a calibrated endpoint can be marked missed.
+
+The example below uses synthetic feeder load readings in kW.
 
 ```sh
 conformal-batch-audit check --intervals --closed --coverage 0.9 --windows 3,4 \
@@ -169,6 +178,6 @@ Both batches miss 6 of 40. Only the second raises an alert.
 
 ## Check the browser tables and research reports
 
-For Node.js browser parity, run `make browser-check`. For research report checks, run `make research-check`.
+Both checks require `make` and `uv`. Run `make browser-check` with Node.js on your PATH to check browser and Python agreement. Run `make research-check` to check the research reports.
 
 See the [method](../paper/method.md) and the [independent checks](../validation/README.md).

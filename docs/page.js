@@ -12,10 +12,7 @@
 
     const { batch_size } = data.plan;
     const alpha = audit.displayNumber(data.alpha);
-    const methods = [
-        ["product", "Exact product"], ["min", "Exact minimum"], ["count", "Count only"],
-        ["scan", "Scan only"], ["iid", "Naive binomial"],
-    ];
+    const comparisonMethods = ["min", "count", "scan", "iid"];
     const presets = data.fixtures;
     const referenceRows = ["dispersed", "clustered"].map(key => ({
         key,
@@ -156,8 +153,7 @@
     function render() {
         evaluation = audit.evaluate(bits, data);
         preset.value = Object.keys(presets).find(key => bits.every((bit, i) => bit === presets[key][i])) || "custom";
-        for (const [method] of methods) {
-            if (method === "product") continue;
+        for (const method of comparisonMethods) {
             const p = evaluation["p_" + method];
             const value = byId("p-" + method);
             value.textContent = probability(p);
@@ -187,17 +183,6 @@
         toggleMiss();
     });
     miss.addEventListener("change", toggleMiss);
-
-    for (const [key, label] of methods) {
-        const row = byId("null-rates").insertRow();
-        const header = document.createElement("th");
-        header.scope = "row";
-        header.textContent = label;
-        row.append(header);
-        const value = row.insertCell();
-        value.textContent = percent(audit.displayNumber(data.null_sizes[key]), 2);
-        value.title = "Exact fraction " + data.null_sizes[key];
-    }
 
     new ResizeObserver(() => {
         if (Math.round(chart.getBoundingClientRect().width) !== chartWidth) drawChart();

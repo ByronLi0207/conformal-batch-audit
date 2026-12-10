@@ -68,6 +68,36 @@ def test_audit_scores_uses_plan_and_stable_exact_output(
     assert json.loads(capsys.readouterr().out) == report
 
 
+@pytest.mark.parametrize("command", ["check", "audit"])
+def test_json_preserves_explicit_window_endpoint_ids(
+    command: str, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan, calibration, batch = (tmp_path / name for name in ("plan.json", "cal.csv", "batch.csv"))
+    write_scores(calibration, [3, 1, 2, 4])
+    batch.write_text(
+        'score,timestamp,Order ID\n0,A,0001\n\n5,B, 0002\n6,C,"0003, dock"\n2,D,0004\n1.5,E,0005\n',
+        encoding="utf-8",
+    )
+    files = ["--calibration", str(calibration), "--batch", str(batch)]
+    design = ["--coverage", "0.6", "--windows", "2,4", "--closed"]
+    if command == "audit":
+        assert main(["plan", "--n-calibration", "4", "--batch-size", "5", *design, *files]) == 0
+        plan.write_text(capsys.readouterr().out, encoding="utf-8")
+        design = ["--plan", str(plan)]
+
+    assert main([command, *design, *files, "--json", "--id-column", " order id "]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["strongest_window"] == [2, 3, 2]
+    assert report["strongest_window_endpoints"] == {
+        "column": "Order ID", "start_id": " 0002", "end_id": "0003, dock",
+    }
+
+    assert main([command, *design, *files, "--json"]) == 0
+    default = json.loads(capsys.readouterr().out)
+    assert default["strongest_window"] == [2, 3, 2]
+    assert "strongest_window_endpoints" not in default
+
+
 @pytest.mark.parametrize(
     "csv_text,reason",
     [
