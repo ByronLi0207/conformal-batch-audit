@@ -77,6 +77,24 @@ print(result.miss_count, float(result.p_product))   # 6 4.429638996733302e-05
 
 All p-values are exact `Fraction` objects.
 
+### From prediction intervals
+
+The calibration and ordered batch CSVs contain observed outcomes `y` and uncalibrated bounds `lower` and `upper` from the same predictor. Each row scores `max(lower - y, y - upper)`. The audit applies cutoff `q` to `[lower - q, upper + q]` and randomizes ties at the cutoff.
+Headers ignore case and surrounding spaces. Blank lines are skipped, and numbers such as `"1,008"` are accepted. Reported rows count predictions. The example uses synthetic hourly load in kW.
+
+```text
+$ conformal-batch-audit check --intervals --calibration examples/interval-calibration.csv --batch examples/interval-batch.csv --coverage 0.9 --windows 3,4
+Batch: 4/12 missed (66.7% covered). Cutoff score 12.0.
+ALERT at alpha=1/20 (exact product rule).
+  count (diagnostic)     p = 0.060013772
+  scan (diagnostic)      p = 0.018181818
+  product                p = 0.0018075046
+  min (diagnostic)       p = 0.0076742983
+  iid (comparison only)  p = 0.02563747
+Strongest descriptive window: rows 5–8, 4 misses.
+Scope: one predeclared batch under joint score exchangeability with independent tie randomization.
+```
+
 ## Assumptions and limits
 
 - The calibration and batch scores are exchangeable, and ties at the cutoff are broken at random. Use `plan --closed` if a tie should always count as covered; the result is then conservative.

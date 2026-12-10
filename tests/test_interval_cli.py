@@ -1,0 +1,101 @@
+import csv
+from fractions import Fraction
+from itertools import combinations
+import json
+from pathlib import Path
+
+import pytest
+
+from conformal_batch_audit.cli import main
+
+
+def interval_command(calibration: Path, batch: Path) -> list[str]:
+    return ["check", "--intervals", "--calibration", str(calibration), "--batch", str(batch),
+            "--coverage", "0.4", "--windows", "2", "--json"]
+
+
+def test_interval_audit_matches_containment_and_rank_enumeration(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calibration = [(1010, 1007, 1014), (1020, 1019, 1024),
+                   (1032, 1030, 1031), (1038, 1041, 1043)]
+    batch = [(1049, 1050, 1060), (1061, 1055, 1060), (1082, 1080, 1090), (1100, 1098, 1102)]
+    cal_path, batch_path = tmp_path / "cal.csv", tmp_path / "batch.csv"
+    for path, rows in ((cal_path, calibration), (batch_path, batch)):
+        with path.open("w", encoding="utf-8-sig", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow([])
+            writer.writerow([" Upper ", "timestamp", " Y", "loWER"])
+            for hour, (y, lower, upper) in enumerate(rows):
+                if hour == 1:
+                    writer.writerow(["  "])
+                writer.writerow([f"{upper:,}", hour, f"{y:,}", f"{lower:,}"])
+
+    assert main(interval_command(cal_path, batch_path)) == 0
+    report = json.loads(capsys.readouterr().out)
+
+    # Find the first whole-unit expansion covering the second calibration point.
+    def covered(row: tuple[int, int, int], expansion: int) -> bool:
+        y, lower, upper = row
+        return lower - expansion <= y <= upper + expansion
+
+    cutoff = next(k for k in range(-10, 11) if sum(covered(row, k) for row in calibration) >= 2)
+    misses = tuple(i for i, row in enumerate(batch, 1) if not covered(row, cutoff))
+    assert report["threshold"] == cutoff == -1
+    assert report["miss_positions"] == list(misses) == [1, 2]
+    assert report["strongest_window"] == [1, 2, 2]
+    assert report["coverage"] == 0.5
+
+    # Enumerate pooled calibration positions, then fixed-count batch orderings.
+    ranks = list(combinations(range(1, 9), 4))
+    count_tail = Fraction(sum(8 - cal_ranks[1] - 2 >= len(misses) for cal_ranks in ranks), len(ranks))
+    layouts = list(combinations(range(1, 5), len(misses)))
+    scan_tail = Fraction(sum(second == first + 1 for first, second in layouts), len(layouts))
+    assert Fraction(report["p_values"]["count"]["exact"]) == count_tail
+    assert Fraction(report["p_values"]["scan"]["exact"]) == scan_tail
+
+
+def test_interval_scores_keep_decimal_differences_near_the_cutoff(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    cal_path, batch_path = tmp_path / "cal.csv", tmp_path / "batch.csv"
+    cal_path.write_text("y,lower,upper\n1.00000000000000000000000000001,0,0.7\n"
+                        "0.5,0,1\n2,0,1\n3,0,1\n", encoding="utf-8")
+    batch_path.write_text("y,lower,upper\n1,0,0.7\n-0.30000000000000000000000000002,0,1\n"
+                          "1,0,1\n1.30000000000000000000000000002,0,1\n", encoding="utf-8")
+
+    assert main(interval_command(cal_path, batch_path)) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["threshold"] == "0.30000000000000000000000000001"
+    assert report["miss_positions"] == [2, 4]
+    assert report["tie_seed_used"] is None
+
+
+@pytest.mark.parametrize(
+    "csv_text,location,message",
+    [
+        ("\nY,Lower\n3,1\n", "line 2, column 'upper'", "missing required column"),
+        ("y,lower,Upper,upper\n", "line 1, column 'upper'", "duplicate header"),
+        ("y,lower,upper\n\n2,1\n", "line 3, column 'upper'", "missing field"),
+        ("y,lower,upper\n1,200,1,3\n", "line 2, column 4", "quote values with commas"),
+        ('y,lower,upper\n"12,34",1,3\n', "line 2, column 'y'", "finite decimal"),
+        ("y,lower,upper\n2,NaN,3\n", "line 2, column 'lower'", "finite decimal"),
+        ("y,lower,upper\n2,3,1\n", "line 2, column 'upper'", "greater than or equal to lower"),
+        ("y,lower,upper\n2,1,\n", "line 2, column 'upper'", "finite decimal"),
+        ("y,lower,upper\n1,0,1e10000000\n", "line 2, column 'upper'", "exact decimal range"),
+    ],
+)
+def test_interval_input_errors_identify_file_line_and_column(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], csv_text: str, location: str, message: str,
+) -> None:
+    cal_path, batch_path = tmp_path / "cal.csv", tmp_path / "batch.csv"
+    cal_path.write_text("y,lower,upper\n1,0,3\n2,0,4\n3,0,5\n4,0,6\n", encoding="utf-8")
+    batch_path.write_text(csv_text, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(interval_command(cal_path, batch_path))
+    output = capsys.readouterr()
+    assert error.value.code == 2
+    assert output.out == ""
+    assert f"{batch_path}: {location}" in output.err
+    assert message in output.err

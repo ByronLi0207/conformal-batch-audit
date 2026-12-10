@@ -2,7 +2,7 @@
 
 import argparse
 import csv
-from decimal import Context, Decimal, InvalidOperation, MAX_EMAX, MIN_EMIN
+from decimal import Context, Decimal, DecimalException, Inexact, InvalidOperation, MAX_EMAX, MIN_EMIN, Overflow
 from fractions import Fraction
 from hashlib import sha256
 from io import StringIO
@@ -10,7 +10,7 @@ import json
 import math
 from pathlib import Path
 import re
-from typing import NamedTuple, Optional, Sequence, TextIO, Union, cast
+from typing import Iterator, NamedTuple, Optional, Sequence, TextIO, Union, cast
 
 from . import AuditPlan, ExactAudit, score_batch, score_closed_batch
 from ._rational import encode_rational
@@ -20,6 +20,9 @@ from .core import Score, preflight_plan
 InputScore = Union[Decimal, Score]
 InputDigests = dict[str, str]
 _ASCII_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_GROUPED_DECIMAL = re.compile(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?")
+_INTERVAL_COLUMNS = ("y", "lower", "upper")
+_INTERVAL_PRECISION = 1000
 _DECIMAL_RATIO = re.compile(r"[+-]?[0-9]+\s*/\s*[0-9]+")
 _HEX_RATIO = re.compile(r"[+-]?0[xX][0-9a-fA-F]+\s*/\s*0[xX][0-9a-fA-F]+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -81,6 +84,78 @@ def _parse_scores(path: Path, file: TextIO) -> list[Decimal]:
 def read_scores(path: Path) -> list[Decimal]:
     with path.open(encoding="utf-8-sig", newline="") as file:
         return _parse_scores(path, file)
+
+
+def _interval_rows(path: Path, file: TextIO) -> Iterator[tuple[int, list[str]]]:
+    reader = csv.reader(file, strict=True, skipinitialspace=True)
+    while True:
+        line = reader.line_num + 1
+        try:
+            row = next(reader)
+        except StopIteration:
+            return
+        except csv.Error as error:
+            raise ValueError(f"{path}: line {line}: invalid CSV ({error})") from error
+        if row and (len(row) > 1 or row[0].strip()):
+            yield line, row
+
+
+def _interval_decimal(literal: str, location: str) -> Decimal:
+    literal = literal.strip()
+    if _GROUPED_DECIMAL.fullmatch(literal):
+        literal = literal.replace(",", "")
+    if _ASCII_DECIMAL.fullmatch(literal):
+        try:
+            value = Decimal(literal)
+            if value.is_finite():
+                return value
+        except InvalidOperation:
+            pass
+    raise ValueError(f"{location}: expected a finite decimal with optional thousands grouping")
+
+
+def _interval_difference(context: Context, left: Decimal, right: Decimal, location: str) -> Decimal:
+    try:
+        return context.subtract(left, right)
+    except DecimalException as error:
+        raise ValueError(f"{location}: difference from y exceeds the exact decimal range "
+                         f"({_INTERVAL_PRECISION} significant digits)") from error
+
+
+def read_intervals(path: Path) -> list[Decimal]:
+    """Read ordered signed distances from outcomes to their base intervals."""
+    # Bound the work for extreme exponents while preserving exact score ties.
+    context = Context(prec=_INTERVAL_PRECISION, Emin=MIN_EMIN, Emax=MAX_EMAX,
+                      traps=[Inexact, InvalidOperation, Overflow])
+    scores = []
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        rows = _interval_rows(path, file)
+        header_line, fields = next(rows, (1, []))
+        header = [field.strip().casefold() for field in fields]
+        for name in _INTERVAL_COLUMNS:
+            occurrences = header.count(name)
+            if occurrences == 0:
+                raise ValueError(f"{path}: line {header_line}, column {name!r}: missing required column")
+            if occurrences > 1:
+                raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header")
+        indices = [header.index(name) for name in _INTERVAL_COLUMNS]
+        for line, row in rows:
+            location = f"{path}: line {line}"
+            if len(row) < len(header):
+                name = header[len(row)]
+                column = repr(name) if name else str(len(row) + 1)
+                raise ValueError(f"{location}, column {column}: missing field")
+            if len(row) > len(header):
+                raise ValueError(f"{location}, column {len(header) + 1}: extra field; quote values with commas")
+            y, lower, upper = (_interval_decimal(row[index], f"{location}, column {name!r}")
+                               for name, index in zip(_INTERVAL_COLUMNS, indices))
+            if lower > upper:
+                raise ValueError(f"{location}, column 'upper': must be greater than or equal to lower")
+            scores.append(max(_interval_difference(context, lower, y, f"{location}, column 'lower'"),
+                              _interval_difference(context, y, upper, f"{location}, column 'upper'")))
+    if not scores:
+        raise ValueError(f"{path}: line {header_line}: expected at least one interval row below the header")
+    return scores
 
 
 def _read_fingerprinted_scores(
@@ -417,9 +492,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     audit.add_argument("--closed", action="store_true",
                        help="cover cutoff ties in a legacy plan without frozen analysis settings")
     audit.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
-    quick = sub.add_parser("check", help="audit one batch directly from two score files, without a plan file")
+    quick = sub.add_parser("check", help="audit one batch from two CSV files, without a plan file")
     quick.add_argument("--calibration", type=Path, required=True)
     quick.add_argument("--batch", type=Path, required=True)
+    quick.add_argument("--intervals", action="store_true",
+                       help="read y, lower and upper columns in both files instead of score")
     quick.add_argument("--coverage", required=True,
                        help="target coverage of the prediction sets, such as 0.9")
     quick.add_argument("--windows", help="comma-separated window lengths "
@@ -430,7 +507,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     try:
         if args.command == "check":
-            calibration, batch = read_scores(args.calibration), read_scores(args.batch)
+            read_input = read_intervals if args.intervals else read_scores
+            calibration, batch = read_input(args.calibration), read_input(args.batch)
             windows = None
             if args.windows is not None:
                 try:
