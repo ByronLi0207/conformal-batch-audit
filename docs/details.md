@@ -5,7 +5,9 @@ Run these commands from the root of the cloned repository. Follow the
 
 ## Check score files
 
-Prepare two UTF-8 CSVs with a `score` column. A larger score means a worse fit. Keep the batch in prediction order. Headers ignore case and surrounding spaces. Extra columns and blank lines are allowed. Quote numbers with commas, such as `"1,008"`. Scores must be finite.
+Prepare two distinct UTF-8 CSV files with a `score` column. Scores must be finite. A larger score means a worse fit. Keep the batch in prediction order. Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed.
+
+Follow the [CSV number format](../README.md#input-format) for scores and interval values. If your source uses decimal commas, convert them to `.` before export.
 
 The [README example](../README.md#check-a-batch-of-scores) checks the clustered batch.
 
@@ -27,6 +29,7 @@ conformal-batch-audit check --calibration examples/calibration.csv \
 | `--json` | Return exact p-values and the alert field. |
 
 For both text and JSON, `check` and `audit` exit 0 for no alert, 1 for an alert, and 2 for an input or design error.
+Set each design option once per command.
 
 ## Read diagnostics and replay ties
 
@@ -65,7 +68,7 @@ Omit `--intervals` in `plan` for score files, or use `check --intervals` for a d
 
 ## Save a plan for score files
 
-Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Use separate UTF-8 CSVs with a `score` header and finite ASCII decimal values. Use `plan --intervals` to freeze `y`, `lower`, and `upper` as the input columns instead. The plan records `input_format: "intervals"` for `audit` to select the parser. Plans without this field use score CSVs. Scientific notation and quoted thousands grouping are accepted. Larger scores indicate poorer conformity. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
+Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Follow the [CSV input rules](#check-score-files). Use `plan --intervals` to freeze `y`, `lower`, and `upper` as the input columns instead. The plan records `input_format: "intervals"` for `audit` to select the parser. Plans without this field use score CSVs. Scientific notation is accepted. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
 
 ```sh
 conformal-batch-audit plan --n-calibration 39 --rank 36 \
@@ -124,6 +127,8 @@ When there is a strongest window, `strongest_window` gives its first and last ro
 
 Pass `--misses-output FILE` to `check` or `audit` to write one CSV row per prediction. The UTF-8 CSV keeps the original columns and adds `row_number` (one-based prediction order) and `missed` (`true` or `false`). Interval batches also add `calibrated_lower`, `calibrated_upper`, and `actual_y`. If a new name is already in use, the added column gets a suffix such as `_2`.
 
+Choose a new output path. To replace an existing report and keep its file mode, pass `--overwrite-misses-output` with `--misses-output`.
+
 A calibrated lower bound above the calibrated upper bound represents an empty interval and a miss. For example, a cutoff of `-50` shrinks `[49, 51]` to the empty interval with bounds `99` and `1`. Keep the bounds in their exported order.
 
 ```csv
@@ -172,12 +177,10 @@ If equality at the cutoff always means covered, create the plan with `--closed` 
 
 Open [`docs/index.html`](index.html) from a local clone to compare the two example batches.
 
-![Two batches of 40 predictions with six misses each. The misses are spread out in one and consecutive in the other.](figures/audit-example.png)
-
-Both batches miss 6 of 40. Only the second raises an alert.
+Both batches miss 6 of 40. Only the clustered batch raises an alert.
 
 ## Check the browser tables and research reports
 
-Both checks require `make` and `uv`. Run `make browser-check` with Node.js on your PATH to check browser and Python agreement. Run `make research-check` to check the research reports.
+Both checks require `make` and `uv`. Run `make browser-check` with Node.js on your PATH to check browser and Python agreement. See the [validation guide](../validation/README.md#rebuild) for the scope of `make research-check` and the cross-design study command.
 
-See the [method](../paper/method.md) and the [independent checks](../validation/README.md).
+See the [method](../paper/method.md) for the derivation.

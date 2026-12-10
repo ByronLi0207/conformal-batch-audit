@@ -58,11 +58,11 @@ The strongest window locates all six misses in rows 13–19, counting from 1.
 
 ## Input format
 
-- Use separate UTF-8 CSVs and keep the batch in prediction order.
+- Use two distinct UTF-8 CSV files and keep the batch in prediction order.
 - Use a `score` column with finite values. A larger score means a worse fit.
 - For intervals, use `y`, `lower`, and `upper` in both files.
-- Headers ignore case and surrounding spaces. Extra columns and blank lines are allowed.
-- Quote numbers with commas, such as `"1,008"`.
+- Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed.
+- Use `.` as the decimal point and quote numbers with thousands commas, such as `"1,250.5"`.
 
 ## Limits
 

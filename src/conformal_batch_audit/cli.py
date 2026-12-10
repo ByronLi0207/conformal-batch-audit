@@ -8,8 +8,10 @@ from hashlib import sha256
 from io import StringIO
 import json
 import math
+import os
 from pathlib import Path
 import re
+from stat import S_IMODE
 from tempfile import NamedTemporaryFile
 from typing import Iterator, NamedTuple, Optional, Sequence, TextIO, Union, cast
 
@@ -21,7 +23,7 @@ from .core import Score, preflight_plan
 InputScore = Union[Decimal, Score]
 InputDigests = dict[str, str]
 _ASCII_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-_GROUPED_DECIMAL = re.compile(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?")
+_GROUPED_DECIMAL = re.compile(r"[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?")
 _INTERVAL_COLUMNS = ("y", "lower", "upper")
 _INTERVAL_PRECISION = 1000
 _ID_COLUMNS = ("timestamp", "time", "id")
@@ -63,7 +65,7 @@ class _BatchRecords:
         self.header = fields
         if self.id_column is None:
             for name in _ID_COLUMNS:
-                if header.count(name) == 1:
+                if name in header:
                     self.id_index = header.index(name)
                     self.id_label = name
                     break
@@ -73,8 +75,6 @@ class _BatchRecords:
         location = f"{path}: line {line}, column {name!r}"
         if not name or name not in header:
             raise ValueError(f"{location}: ID column not found; use a column from the batch header")
-        if header.count(name) > 1:
-            raise ValueError(f"{location}: ambiguous ID column; rename the matching columns")
         self.id_index = header.index(name)
         self.id_label = fields[self.id_index].strip()
 
@@ -149,7 +149,11 @@ def _csv_decimal(literal: str, location: str) -> Decimal:
     literal = literal.strip()
     if not literal:
         raise ValueError(f"{location}: missing value; enter a finite decimal")
-    if _GROUPED_DECIMAL.fullmatch(literal):
+    if "," in literal:
+        if not _GROUPED_DECIMAL.fullmatch(literal):
+            raise ValueError(f"{location}: invalid thousands grouping {literal!r}. Use one to three digits "
+                             "without a leading zero before the first comma and three digits after each comma. "
+                             "Use '.' as the decimal point.")
         literal = literal.replace(",", "")
     if _ASCII_DECIMAL.fullmatch(literal):
         try:
@@ -158,29 +162,25 @@ def _csv_decimal(literal: str, location: str) -> Decimal:
                 return value
         except InvalidOperation:
             pass
-    raise ValueError(f'{location}: expected a finite decimal such as 12.5; quote grouped values like "1,008"')
+    raise ValueError(f"{location}: expected a finite decimal such as 12.5")
 
 
 def _csv_values(
-    path: Path, file: TextIO, columns: tuple[str, ...], *, unique_headers: bool = False,
+    path: Path, file: TextIO, columns: tuple[str, ...], *,
     records: Optional[_BatchRecords] = None,
 ) -> Iterator[tuple[str, tuple[Decimal, ...]]]:
     rows = _csv_rows(path, file, preserve_padding=records is not None and records.preserve_padding)
     header_line, fields, original = next(rows, (1, [], []))
     header = [field.strip().casefold() for field in fields]
+    positions: dict[str, int] = {}
+    for index, name in enumerate(header):
+        if name in positions:
+            raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header in "
+                             f"columns {positions[name] + 1} and {index + 1}; rename or remove one column")
+        positions[name] = index
     for name in columns:
-        occurrences = header.count(name)
-        if occurrences == 0:
+        if name not in positions:
             raise ValueError(f"{path}: line {header_line}, column {name!r}: missing required column")
-        if occurrences > 1:
-            raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header; keep one column")
-    if unique_headers:
-        seen = set()
-        for name in fields:
-            if name in seen:
-                raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header; rename one column")
-            seen.add(name)
-    indices = [header.index(name) for name in columns]
     if records is not None:
         records.set_header(path, header_line, original, header)
 
@@ -193,8 +193,8 @@ def _csv_values(
             raise ValueError(f"{location}, column {column}: missing field; add a cell for this column")
         if len(row) > len(header):
             raise ValueError(f"{location}, column {len(header) + 1}: extra field; quote values with commas")
-        values = tuple(_csv_decimal(row[index], f"{location}, column {name!r}")
-                       for name, index in zip(columns, indices))
+        values = tuple(_csv_decimal(row[positions[name]], f"{location}, column {name!r}")
+                       for name in columns)
         if records is not None:
             records.add_row(location, original, values)
         yield location, values
@@ -203,7 +203,7 @@ def _csv_values(
 
 
 def _parse_scores(path: Path, file: TextIO, records: Optional[_BatchRecords] = None) -> list[Decimal]:
-    return [score for _, (score,) in _csv_values(path, file, ("score",), unique_headers=True, records=records)]
+    return [score for _, (score,) in _csv_values(path, file, ("score",), records=records)]
 
 
 def read_scores(path: Path, *, records: Optional[_BatchRecords] = None) -> list[Decimal]:
@@ -583,6 +583,7 @@ def _calibrated_value(
 
 def _write_misses(
     path: Path, records: _BatchRecords, report: dict, input_format: str, inputs: Sequence[Path],
+    *, overwrite: bool,
 ) -> None:
     destination = path.resolve()
     exists = destination.exists()
@@ -596,6 +597,8 @@ def _write_misses(
     context = _interval_context()
     temporary = None
     try:
+        if not overwrite and (exists or path.is_symlink()):
+            raise FileExistsError
         # Publish only after the full export is written, even if a bound fails.
         with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", newline="", delete=False) as file:
             temporary = Path(file.name)
@@ -611,8 +614,21 @@ def _write_misses(
                         y,
                     ))
                 writer.writerow(row)
-        temporary.replace(path)
-        temporary = None
+        if overwrite:
+            try:
+                mode = S_IMODE(path.stat().st_mode)
+            except FileNotFoundError:
+                pass
+            else:
+                temporary.chmod(mode)
+            temporary.replace(path)
+            temporary = None
+        else:
+            # The hard link fails if another writer has published at this path.
+            os.link(temporary, path)
+    except FileExistsError as error:
+        raise ValueError(f"{path}: misses output already exists; choose a new file "
+                         "or pass --overwrite-misses-output to replace it") from error
     except OSError as error:
         raise ValueError(f"{path}: cannot write misses output ({error.strerror}); choose a writable file") from error
     finally:
@@ -659,47 +675,65 @@ def direct_plan(n_calibration: int, batch_size: int, coverage: Fraction,
     return AuditPlan(n_calibration, rank, batch_size, windows or default_windows(batch_size))
 
 
+class _StoreOnce(argparse.Action):
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace,
+                 values: Union[str, int, Path], option_string: Optional[str] = None) -> None:
+        seen = vars(namespace).setdefault("_seen_options", set())
+        if self.dest in seen:
+            previous = getattr(namespace, self.dest)
+            raise argparse.ArgumentError(
+                self, f"provided more than once with values {str(previous)!r} and {str(values)!r}; supply it once",
+            )
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="conformal-batch-audit",
         description="Check whether the misses in one batch of split-conformal predictions are too many or too clustered.")
     sub = parser.add_subparsers(dest="command", required=True)
     design = sub.add_parser("plan", help="check the workspace and write a frozen audit design")
-    design.add_argument("--n-calibration", type=int, required=True)
+    design.add_argument("--n-calibration", type=int, required=True, action=_StoreOnce)
     cutoff = design.add_mutually_exclusive_group(required=True)
-    cutoff.add_argument("--rank", type=int, help="one-based calibration cutoff rank")
-    cutoff.add_argument("--coverage", help="target coverage used to choose the cutoff rank, such as 0.9")
-    design.add_argument("--batch-size", type=int, required=True)
-    design.add_argument("--windows", help=_WINDOW_HELP)
+    cutoff.add_argument("--rank", type=int, action=_StoreOnce, help="one-based calibration cutoff rank")
+    cutoff.add_argument("--coverage", action=_StoreOnce,
+                        help="target coverage used to choose the cutoff rank, such as 0.9")
+    design.add_argument("--batch-size", type=int, required=True, action=_StoreOnce)
+    design.add_argument("--windows", action=_StoreOnce, help=_WINDOW_HELP)
     design.add_argument("--intervals", action="store_true", help="freeze y, lower and upper as the CSV format")
-    design.add_argument("--alpha", default="0.05")
-    design.add_argument("--tie-seed", help="optional hexadecimal code for replaying tied scores")
+    design.add_argument("--alpha", default="0.05", action=_StoreOnce)
+    design.add_argument("--tie-seed", action=_StoreOnce, help="optional hexadecimal code for replaying tied scores")
     design.add_argument("--closed", action="store_true", help="freeze closed endpoints for cutoff ties")
-    design.add_argument("--alarm-rule", choices=_ALARM_RULES, default="product",
+    design.add_argument("--alarm-rule", choices=_ALARM_RULES, default="product", action=_StoreOnce,
                         help="freeze the statistic that decides the alert (default: product)")
-    design.add_argument("--calibration", type=Path, help="bind this exact calibration CSV to the plan")
-    design.add_argument("--batch", type=Path, help="bind this exact ordered batch CSV to the plan")
+    design.add_argument("--calibration", type=Path, action=_StoreOnce,
+                        help="bind this exact calibration CSV to the plan")
+    design.add_argument("--batch", type=Path, action=_StoreOnce, help="bind this exact ordered batch CSV to the plan")
     audit = sub.add_parser("audit", help="evaluate ordered score or interval rows under a saved plan")
-    audit.add_argument("--plan", type=Path, required=True)
-    audit.add_argument("--plan-sha256", help="verify a separately recorded SHA-256 of the exact plan bytes")
-    audit.add_argument("--calibration", type=Path, required=True)
-    audit.add_argument("--batch", type=Path, required=True)
+    audit.add_argument("--plan", type=Path, required=True, action=_StoreOnce)
+    audit.add_argument("--plan-sha256", action=_StoreOnce,
+                       help="verify a separately recorded SHA-256 of the exact plan bytes")
+    audit.add_argument("--calibration", type=Path, required=True, action=_StoreOnce)
+    audit.add_argument("--batch", type=Path, required=True, action=_StoreOnce)
     audit.add_argument("--closed", action="store_true",
                        help="cover cutoff ties in a legacy plan without frozen analysis settings")
     quick = sub.add_parser("check", help="audit one batch from two CSV files, without a plan file")
-    quick.add_argument("--calibration", type=Path, required=True)
-    quick.add_argument("--batch", type=Path, required=True)
+    quick.add_argument("--calibration", type=Path, required=True, action=_StoreOnce)
+    quick.add_argument("--batch", type=Path, required=True, action=_StoreOnce)
     quick.add_argument("--intervals", action="store_true",
                        help="read y, lower and upper columns in both files instead of score")
-    quick.add_argument("--coverage", required=True,
+    quick.add_argument("--coverage", required=True, action=_StoreOnce,
                        help="target coverage of the prediction sets, such as 0.9")
-    quick.add_argument("--windows", help=_WINDOW_HELP)
-    quick.add_argument("--alpha", default="0.05")
+    quick.add_argument("--windows", action=_StoreOnce, help=_WINDOW_HELP)
+    quick.add_argument("--alpha", default="0.05", action=_StoreOnce)
     quick.add_argument("--closed", action="store_true", help="count cutoff ties as covered")
-    quick.add_argument("--tie-seed", help="optional hexadecimal code for replaying tied scores")
+    quick.add_argument("--tie-seed", action=_StoreOnce, help="optional hexadecimal code for replaying tied scores")
     for evaluator in (audit, quick):
         evaluator.add_argument("--misses-output", type=Path, metavar="FILE",
                                help="write every batch row with its miss flag and any calibrated interval")
+        evaluator.add_argument("--overwrite-misses-output", action="store_true",
+                               help="allow replacing an existing misses output file")
         evaluator.add_argument("--id-column", metavar="COLUMN",
                                help="batch column for window endpoints. Text defaults to timestamp, time, or id. "
                                     "Set this option to include endpoint IDs in JSON.")
@@ -709,6 +743,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.calibration is not None and args.batch is not None:
+            if args.calibration == args.batch or args.calibration.samefile(args.batch):
+                raise ValueError(f"--calibration {args.calibration} and --batch {args.batch} refer to the same file; "
+                                 "supply a separate CSV for the held-out batch")
         if args.command in ("check", "audit"):
             records = _BatchRecords(args.id_column, args.misses_output is not None, json_output=args.json)
         if args.command == "check":
@@ -770,7 +808,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             inputs = [args.calibration, args.batch]
             if args.command == "audit":
                 inputs.append(args.plan)
-            _write_misses(args.misses_output, records, report, input_format, inputs)
+            _write_misses(args.misses_output, records, report, input_format, inputs,
+                          overwrite=args.overwrite_misses_output)
         alert = report["alert"] if "alert" in report else report["product_alert"]
         if args.json:
             window = report["strongest_window"]

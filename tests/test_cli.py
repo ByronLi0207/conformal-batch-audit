@@ -4,6 +4,7 @@ from fractions import Fraction
 from hashlib import sha256
 import json
 from math import comb
+from os import link
 from pathlib import Path
 import shutil
 import subprocess
@@ -146,6 +147,27 @@ def test_score_csv_exports_work_for_check_and_frozen_audit(
     assert frozen["plan"]["input_sha256"]["batch"] == sha256(batch.read_bytes()).hexdigest()
 
 
+@pytest.mark.parametrize("grouped,expected", [
+    ("1,250", 1250),
+    ("12,480", 12480),
+    ("1,250.5", 1250.5),
+    ("+123,456,789.5", 123456789.5),
+    ("-1,250.5", -1250.5),
+])
+def test_check_reads_quoted_thousands_by_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], grouped: str, expected: float,
+) -> None:
+    cal, batch = tmp_path / "cal.csv", tmp_path / "batch.csv"
+    write_scores(cal, [grouped])
+    write_scores(batch, [-2000])
+
+    assert main(["check", "--closed", "--coverage", "0.5", "--json",
+                 "--calibration", str(cal), "--batch", str(batch)]) == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert json.loads(output.out)["threshold"] == expected
+
+
 @pytest.mark.parametrize(
     "csv_text, location, repair",
     [
@@ -153,6 +175,11 @@ def test_score_csv_exports_work_for_check_and_frozen_audit(
         ('score\n""\n', "line 2, column 'score'", "missing value"),
         ('site,score\nA\n', "line 2, column 'score'", "missing field"),
         ('score,site\n1,200,A\n', "line 2, column 3", "quote values with commas"),
+        ('score\n"0,125"\n', "line 2, column 'score'", "without a leading zero"),
+        ('score\n"01,125"\n', "line 2, column 'score'", "without a leading zero"),
+        ('score\n"1,25"\n', "line 2, column 'score'", "three digits after each comma"),
+        ('score\n"12,34,567"\n', "line 2, column 'score'", "three digits after each comma"),
+        ('score\n"1,2500"\n', "line 2, column 'score'", "three digits after each comma"),
         ('\n Score ,score\n', "line 2, column 'score'", "duplicate header"),
         ('score,site,site\n', "line 1, column 'site'", "duplicate header"),
         ('\nsite\nA\n', "line 2, column 'score'", "missing required column"),
@@ -626,6 +653,67 @@ def test_large_tie_code_can_cross_json_and_be_replayed(
 
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+@pytest.mark.parametrize("command", ["check", "plan", "audit"])
+@pytest.mark.parametrize("alias", ["same path", "symlink", "hard link"])
+def test_cli_rejects_same_calibration_and_batch_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str, alias: str,
+) -> None:
+    cal = tmp_path / "calibration.csv"
+    write_scores(cal, [1, 2, 3])
+    batch = cal if alias == "same path" else tmp_path / "batch.csv"
+    if alias == "symlink":
+        batch.symlink_to(cal)
+    elif alias == "hard link":
+        link(cal, batch)
+    files = ["--calibration", str(cal), "--batch", str(batch)]
+    plan = tmp_path / "plan.json"
+    digest = sha256(cal.read_bytes()).hexdigest()
+    write_plan(plan, n_calibration=3, rank=2, batch_size=3, windows=[1], tie_seed=None,
+               analysis_mode="closed", alarm_rule="product",
+               input_sha256={"calibration": digest, "batch": digest})
+    design = {
+        "check": ["--closed", "--coverage", "0.5"],
+        "plan": ["--closed", "--n-calibration", "3", "--rank", "2", "--batch-size", "3"],
+        "audit": ["--plan", str(plan), "--details"],
+    }
+
+    with pytest.raises(SystemExit) as error:
+        main([command, *design[command], *files])
+    output = capsys.readouterr()
+    assert error.value.code == 2 and output.out == ""
+    assert str(cal) in output.err and str(batch) in output.err
+    assert "same file" in output.err and "held-out batch" in output.err
+
+
+@pytest.mark.parametrize("command,option,first,second", [
+    ("check", "--alpha", "0.01", "0.000001"),
+    ("check", "--alpha", "0.05", "0.05"),
+    ("check", "--coverage", "0.85", "0.9"),
+    ("check", "--windows", "3,5", "4,7"),
+    ("plan", "--rank", "35", "36"),
+    ("plan", "--alarm-rule", "count", "product"),
+])
+def test_cli_rejects_repeated_design_options(
+    capsys: pytest.CaptureFixture[str], command: str, option: str, first: str, second: str,
+) -> None:
+    if command == "check":
+        args = ["--calibration", str(EXAMPLES / "calibration.csv"),
+                "--batch", str(EXAMPLES / "clustered.csv")]
+        if option != "--coverage":
+            args.extend(["--coverage", "0.9"])
+    else:
+        args = ["--n-calibration", "39", "--batch-size", "40"]
+        if option != "--rank":
+            args.extend(["--rank", "36"])
+
+    with pytest.raises(SystemExit) as error:
+        main([command, *args, option, first, f"{option}={second}"])
+    output = capsys.readouterr()
+    assert error.value.code == 2 and output.out == ""
+    assert option in output.err and "more than once" in output.err
+    assert repr(first) in output.err and repr(second) in output.err
 
 
 def test_check_matches_the_saved_plan_when_given_the_same_windows(

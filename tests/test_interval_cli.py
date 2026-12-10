@@ -147,7 +147,7 @@ def test_interval_plan_binding_matches_bytes_and_alert_exits_one(
         ("y,lower,upper\n\n2,1\n", "line 3, column 'upper'", "missing field"),
         ('y,lower,upper\n""\n2,1,3\n3,1,4\n', "line 2, column 'lower'", "missing field"),
         ("y,lower,upper\n1,200,1,3\n", "line 2, column 4", "quote values with commas"),
-        ('y,lower,upper\n"12,34",1,3\n', "line 2, column 'y'", "finite decimal"),
+        ('y,lower,upper\n"12,34",1,3\n', "line 2, column 'y'", "'.' as the decimal point"),
         ("y,lower,upper\n2,NaN,3\n", "line 2, column 'lower'", "finite decimal"),
         ("y,lower,upper\n2,3,1\n", "line 2, column 'upper'", "greater than or equal to lower"),
         ("y,lower,upper\n2,1,\n", "line 2, column 'upper'", "finite decimal"),
@@ -168,3 +168,31 @@ def test_interval_input_errors_identify_file_line_and_column(
     assert output.out == ""
     assert f"{batch_path}: {location}" in output.err
     assert message in output.err
+
+
+@pytest.mark.parametrize(
+    "options,calibration_csv,batch_csv,columns",
+    [
+        (["--intervals"], "y,lower,upper\n" + "2,0,0\n" * 3,
+         "id,id,y,lower,upper\n001,999,10,0,0\n", "columns 1 and 2"),
+        ([], "score\n1\n2\n3\n", 'score,ID," id "\n10,001,999\n', "columns 2 and 3"),
+    ],
+)
+def test_check_rejects_duplicate_normalized_headers_before_export(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], options: list[str],
+    calibration_csv: str, batch_csv: str, columns: str,
+) -> None:
+    calibration, batch, output = (tmp_path / name for name in ("dup-cal.csv", "dup.csv", "dup-out.csv"))
+    calibration.write_text(calibration_csv, encoding="utf-8")
+    batch.write_text(batch_csv, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(["check", *options, "--closed", "--calibration", str(calibration), "--batch", str(batch),
+              "--coverage", "0.5", "--windows", "1", "--misses-output", str(output)])
+    captured = capsys.readouterr()
+    assert error.value.code == 2
+    assert captured.out == ""
+    assert f"{batch}: line 1, column 'id'" in captured.err
+    assert columns in captured.err
+    assert "rename" in captured.err
+    assert not output.exists()

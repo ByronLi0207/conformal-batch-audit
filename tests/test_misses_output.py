@@ -69,7 +69,8 @@ def test_interval_export_preserves_records_and_matches_exact_containment(
     assert main(["plan", "--n-calibration", "4", "--batch-size", "4", *design, *files]) == 0
     plan.write_text(capsys.readouterr().out, encoding="utf-8")
     checked = output.read_bytes()
-    assert main(["audit", "--plan", str(plan), *files, *export, "--id-column", " order ID "]) == 0
+    assert main(["audit", "--plan", str(plan), *files, *export,
+                 "--overwrite-misses-output", "--id-column", " order ID "]) == 0
     assert "Strongest window: rows 1–2, 2 misses (Order Id: S-104 to S-105)." in capsys.readouterr().out
     assert output.read_bytes() == checked
 
@@ -139,7 +140,7 @@ def test_score_export_without_id_preserves_alert_summary_and_exit_code(
     "batch_csv,extra,location,fix",
     [
         ("score,id\r\n\r\n,002\r\n", [], "line 3, column 'score'", "enter a finite decimal"),
-        ("score,id\r\n\r\nNaN,002\r\n", [], "line 3, column 'score'", "quote grouped values"),
+        ("score,id\r\n\r\nNaN,002\r\n", [], "line 3, column 'score'", "expected a finite decimal"),
         ("\nscore,id\n1,001\n", ["--id-column", "external"], "line 2, column 'external'", "header"),
         ("score,ID, Id\n1,001,A\n", ["--id-column", "id"], "line 1, column 'id'", "rename"),
         ('score,id\r\n\r\n1," "\r\n', ["--id-column", "id"], "line 3, column 'id'", "enter"),
@@ -182,9 +183,37 @@ def test_misses_output_cannot_replace_batch_input(
 
     with pytest.raises(SystemExit) as error:
         main(["check", "--coverage", "0.6", "--calibration", str(calibration),
-              "--batch", str(batch), "--misses-output", str(output)])
+              "--batch", str(batch), "--misses-output", str(output), "--overwrite-misses-output"])
     captured = capsys.readouterr()
     assert error.value.code == 2
     assert captured.out == ""
     assert "misses output matches an input file; choose a different output file" in captured.err
     assert batch.read_bytes() == output.read_bytes() == original
+
+
+def test_existing_misses_output_requires_explicit_overwrite(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calibration, batch, output = (tmp_path / name for name in ("cal.csv", "batch.csv", "misses.csv"))
+    calibration.write_text("score\n1\n2\n3\n4\n", encoding="utf-8")
+    batch.write_text("score\n1\n2\n", encoding="utf-8")
+    output.write_text("previous review approved\n", encoding="utf-8")
+    output.chmod(0o644)
+    command = ["check", "--closed", "--coverage", "0.6", "--calibration", str(calibration),
+               "--batch", str(batch), "--misses-output", str(output)]
+
+    with pytest.raises(SystemExit) as error:
+        main(command)
+    captured = capsys.readouterr()
+    assert error.value.code == 2
+    assert captured.out == ""
+    assert str(output) in captured.err
+    assert "--overwrite-misses-output" in captured.err
+    assert output.read_text(encoding="utf-8") == "previous review approved\n"
+    assert output.stat().st_mode & 0o777 == 0o644
+
+    assert main([*command, "--overwrite-misses-output"]) == 0
+    assert output.read_text(encoding="utf-8").splitlines() == [
+        "score,row_number,missed", "1,1,false", "2,2,false",
+    ]
+    assert output.stat().st_mode & 0o777 == 0o644

@@ -27,6 +27,8 @@ The [routine chronological replay](weather.md) uses a frozen season-only regress
 
 ## Rebuild
 
-Run `make test` for Python tests, `make research-check` to check the tracked study reports, and `make browser-check` to check exact browser and Python agreement. Run `make reference-r` for the independent R calculation.
+Run `make test` for Python tests and `make browser-check` to check exact browser and Python agreement. Run `make reference-r` for the independent R calculation.
+
+Run `make research-check` for the example, closed-endpoint, cluster, run, reuse, and dependence checks. Run `uv run --locked python -B validation/r1_study.py --check` for the cross-design study.
 
 Run `make all` from a source checkout to regenerate the retained study reports and the static browser tables. The fixed weather archive can be rebuilt from official files with the pinned [download manifest](weather_manifest.json). Run `make benchmark` to write fresh timing and memory reports to `_build/`.
