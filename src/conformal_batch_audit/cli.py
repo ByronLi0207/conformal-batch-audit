@@ -1,4 +1,4 @@
-"""Run one score audit against a saved design."""
+"""Command line for auditing one batch of split-conformal predictions."""
 
 import argparse
 import csv
@@ -365,8 +365,37 @@ def print_report(report: dict) -> None:
               "independent tie randomization.")
 
 
+def parse_coverage(value: str) -> Fraction:
+    try:
+        coverage = Fraction(Decimal(value.strip()))
+    except (InvalidOperation, ValueError) as error:
+        raise ValueError("coverage must be a decimal such as 0.9") from error
+    if not 0 < coverage < 1:
+        raise ValueError("coverage must be strictly between zero and one")
+    return coverage
+
+
+def default_windows(batch_size: int) -> tuple[int, ...]:
+    """Two scan widths fixed by the batch length alone: about a tenth and a fifth of it."""
+    widths = {max(2, round(batch_size / 10)), max(3, round(batch_size / 5))}
+    return tuple(sorted(width for width in widths if width <= batch_size))
+
+
+def direct_plan(n_calibration: int, batch_size: int, coverage: Fraction,
+                windows: Optional[tuple[int, ...]] = None) -> AuditPlan:
+    """Build the plan for a split-conformal cutoff at the given target coverage."""
+    rank = math.ceil((n_calibration + 1) * coverage)
+    if rank > n_calibration:
+        needed = math.ceil(coverage / (1 - coverage))
+        raise ValueError(f"{n_calibration} calibration scores cannot give coverage {float(coverage):g}. "
+                         f"At least {needed} are needed.")
+    return AuditPlan(n_calibration, rank, batch_size, windows or default_windows(batch_size))
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="conformal-batch-audit", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="conformal-batch-audit",
+        description="Check whether the misses in one batch of split-conformal predictions are too many or too clustered.")
     sub = parser.add_subparsers(dest="command", required=True)
     design = sub.add_parser("plan", help="check the workspace and write a frozen audit design")
     design.add_argument("--n-calibration", type=int, required=True)
@@ -388,9 +417,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     audit.add_argument("--closed", action="store_true",
                        help="cover cutoff ties in a legacy plan without frozen analysis settings")
     audit.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
+    quick = sub.add_parser("check", help="audit one batch directly from two score files, without a plan file")
+    quick.add_argument("--calibration", type=Path, required=True)
+    quick.add_argument("--batch", type=Path, required=True)
+    quick.add_argument("--coverage", required=True,
+                       help="target coverage of the prediction sets, such as 0.9")
+    quick.add_argument("--windows", help="comma-separated window lengths "
+                       "(default: about a tenth and a fifth of the batch)")
+    quick.add_argument("--alpha", default="0.05")
+    quick.add_argument("--json", action="store_true", help="emit machine-readable exact tails")
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "check":
+            calibration, batch = read_scores(args.calibration), read_scores(args.batch)
+            windows = None
+            if args.windows is not None:
+                try:
+                    windows = tuple(int(width) for width in args.windows.split(","))
+                except ValueError as error:
+                    raise ValueError("windows must be comma-separated integers") from error
+            plan = direct_plan(len(calibration), len(batch), parse_coverage(args.coverage), windows)
+            preflight_plan(plan)
+            report = score_report(plan, parse_alpha(args.alpha), None, calibration, batch,
+                                  settings=_AnalysisSettings("randomized", "product"))
+            if args.json:
+                print(json.dumps(report, indent=2, allow_nan=False))
+            else:
+                print_report(report)
+            return 0
+
         if args.command == "plan":
             try:
                 windows = tuple(int(width) for width in args.windows.split(","))

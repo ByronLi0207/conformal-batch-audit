@@ -160,10 +160,10 @@
     <p>An additional miss can increase the product p-value because the conditional scan uses a different total. The count-only p-value decreases as misses are added. For intervals that always cover cutoff ties, freeze a closed-endpoint plan with <code>plan --closed</code>.</p>
 
     <h2 id="reproduce">Installation and reproduction</h2>
-    <p>From the repository root, run the example on the bundled scores. Run <code>make all</code> to regenerate the validation outputs and browser tables.</p>
-    <pre><code>uv sync --locked
-uv run --locked conformal-batch-audit audit --plan examples/plan.json \
-  --calibration examples/calibration.csv --batch examples/clustered.csv</code></pre>
+    <p>Install from GitHub and run the example on the bundled scores. In a checkout, <code>make all</code> regenerates the validation outputs and browser tables.</p>
+    <pre><code>pip install git+https://github.com/ByronLi0207/conformal-batch-audit
+conformal-batch-audit check --calibration examples/calibration.csv \
+  --batch examples/clustered.csv --coverage 0.9 --windows 4,7</code></pre>
 
     <h2 id="references">References</h2>
     <ul>
@@ -171,7 +171,7 @@ uv run --locked conformal-batch-audit audit --plan examples/plan.json \
         <li><a href="https://doi.org/10.1239/jap/1389370101">Discrete, continuous and conditional multiple-window scan statistics</a></li>
         <li><a href="https://proceedings.mlr.press/v266/retzlaff25a.html">Conformal coverage testing via value-at-risk backtesting</a></li>
     </ul>
-    <footer>ByronLi0207/conformal-batch-audit · MIT licence · citation in <code>CITATION.cff</code></footer>
+    <footer><a href="https://github.com/ByronLi0207/conformal-batch-audit">ByronLi0207/conformal-batch-audit</a> · MIT licence</footer>
 </main>
 </body>
 </html>

@@ -1,4 +1,4 @@
-"""Render the README figure and cover from the recorded exact audit results."""
+"""Render the README figure from the recorded exact audit results."""
 
 import json
 from fractions import Fraction
@@ -11,7 +11,6 @@ from figure_style import COLORS, SANS, finish, new_figure, style_axes
 FIGURE_DIR = Path(__file__).resolve().parent
 SOURCE = Path("validation/exact.json")
 REPO = FIGURE_DIR.parents[1]
-CREDIT = "ByronLi0207/conformal-batch-audit"
 
 
 def p_label(value: float) -> str:
@@ -29,14 +28,7 @@ def plot_example(results: dict[str, Any]) -> None:
     dispersed, clustered = examples["dispersed"], examples["clustered"]
     coverage = dispersed["coverage"]
     miss_count = dispersed["miss_count"]
-    fig, ax = new_figure(
-        title=f"Only clustered misses triggered an alert in two batches with {coverage:.0%} coverage.",
-        subtitle=f"Miss positions in two {batch_size}-prediction synthetic batches using one shared cutoff.",
-        height_px=900,
-        dpi=220,
-        title_chars=42,
-        subtitle_chars=85,
-    )
+    fig, ax = new_figure(title="", subtitle="", height_px=560, dpi=220)
     style_axes(ax, grid_axis=None)
     ax.set_xlim(-8.5, batch_size + 12.5)
     ax.set_ylim(-0.68, 1.64)
@@ -66,61 +58,13 @@ def plot_example(results: dict[str, Any]) -> None:
                 ha="center", va="center", family=SANS)
     ax.text((batch_size + 1) / 2, -0.56, "Prediction position", color=COLORS["dek"],
             fontsize=9.2, ha="center", va="center", family=SANS)
-    finish(
-        fig,
-        note=None,
-        source=f"{SOURCE.as_posix()}. Each batch missed {miss_count} of {batch_size}. The audit level is {float(alpha):.0%}.",
-        credit=CREDIT,
-        path=FIGURE_DIR / "audit-example.png",
-    )
-
-
-def plot_cover(results: dict[str, Any]) -> None:
-    design = results["design"]
-    sizes = results["nonrandomized_null_sizes"]
-    count = sizes["count"]["value"]
-    joint = sizes["product"]["value"]
-    naive = sizes["iid"]["value"]
-    alpha = float(Fraction(design["alpha"]))
-    fig, ax = new_figure(
-        title=f"The naive binomial flags {naive:.2%} of null batches versus {joint:.2%} for the joint audit.",
-        subtitle=(f"Exact rates for {design['n_calibration']} calibration scores and "
-                  f"{design['batch_size']} predictions, with scan widths "
-                  f"{' and '.join(map(str, design['windows']))}."),
-        dpi=220,
-        title_chars=47,
-        subtitle_chars=83,
-    )
-    rates = [100 * count, 100 * joint, 100 * naive]
-    cutoff = 100 * alpha
-    centers = [0.10, 0.62, 1.14]
-    ax.barh(centers, rates, height=0.36, color=[COLORS["neutral"], COLORS["neutral"], COLORS["main"]])
-    for rate, y, ink in zip(rates, centers, (COLORS["ink"], COLORS["ink"], "white")):
-        ax.text(rate - 0.18, y, f"{rate:.2f}%", color=ink, fontsize=12,
-                va="center", ha="right", family=SANS)
-    ax.set_yticks(centers, ["Exact count only", "Exact joint audit", "Naive binomial"])
-    ax.tick_params(axis="y", labelsize=11.0, colors=COLORS["ink"], pad=10)
-    ax.set_xlim(0, 12.7)
-    ax.set_ylim(1.40, -0.40)
-    ax.set_xticks([0, 2.5, 5, 7.5, 10], ["0", "2.5", "5", "7.5", "10%"])
-    ax.axvline(cutoff, color=COLORS["ink"], linewidth=0.9, linestyle=(0, (4, 3)), zorder=4)
-    ax.text(cutoff + 0.13, -0.26, f"Nominal false-alarm level, {alpha:.0%}",
-            color=COLORS["ink"], fontsize=9.5, family=SANS, va="center")
-    fig._layout["u"] = 1.20
-    finish(
-        fig,
-        note=None,
-        source=f"{SOURCE.as_posix()}. Rates average over calibration and audit draws.",
-        credit=CREDIT,
-        path=FIGURE_DIR / "cover.png",
-    )
+    finish(fig, note=None, source=None, credit=None, path=FIGURE_DIR / "audit-example.png")
 
 
 def main() -> None:
     results = json.loads((REPO / SOURCE).read_text(encoding="utf-8"))
     plot_example(results)
-    plot_cover(results)
-    print("Rendered docs/figures/audit-example.png and docs/figures/cover.png.")
+    print("Rendered docs/figures/audit-example.png.")
 
 
 if __name__ == "__main__":

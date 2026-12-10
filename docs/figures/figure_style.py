@@ -1,21 +1,4 @@
-"""Editorial figure layout for README lead figures and portfolio covers.
-
-The layout follows the chart conventions used by survey and data-journalism
-publishers: a white page, a headline that states the finding, a one-line
-description of what is measured, the chart itself with direct labels, and a
-source line. There is no decoration: no gradients, cards, shadows or badges.
-
-Usage
------
-    from figure_style import new_figure, finish, style_axes, COLORS
-
-    fig, ax = new_figure(
-        title="Checking 20 times raised false positives from 4.3% to 19.4%",
-        subtitle="% of 4,000 replays with no true effect that were declared significant",
-    )
-    ...draw on ax with matplotlib...
-    finish(fig, note="Nominal level 5%.", source="deliverables/sample-results.json",
-           credit="ByronLi0207/experiment-workbench", path="cover.png")
+"""Shared matplotlib settings for the README figure: white page, plain axes, one data colour.
 
 Python 3.9 compatible. Requires matplotlib only.
 """
@@ -109,7 +92,7 @@ def style_axes(ax, u=1.0, grid_axis="x"):
 
 
 def finish(fig, note, source, credit, path):
-    """Add the note/source block and the credit line, then save."""
+    """Add the optional note, source and credit lines, then save."""
     L = fig._layout
     u = L["u"]
     # keep long category labels inside the left margin
@@ -124,8 +107,10 @@ def finish(fig, note, source, credit, path):
     if note:
         fig.text(L["left"], y, "Note: " + note, fontsize=8.6 * u, color=COLORS["muted"], family=SANS, va="top")
         y -= 0.026
-    fig.text(L["left"], y, "Source: " + source, fontsize=8.6 * u, color=COLORS["muted"], family=SANS, va="top")
-    fig.text(L["left"], 0.052, credit, fontsize=8.8 * u, fontweight="bold", color=COLORS["ink"], family=SANS, va="top")
+    if source:
+        fig.text(L["left"], y, "Source: " + source, fontsize=8.6 * u, color=COLORS["muted"], family=SANS, va="top")
+    if credit:
+        fig.text(L["left"], 0.052, credit, fontsize=8.8 * u, fontweight="bold", color=COLORS["ink"], family=SANS, va="top")
     fig.savefig(path, dpi=fig.dpi, facecolor="white")
     plt.close(fig)
 

@@ -528,3 +528,36 @@ def test_large_tie_code_can_cross_json_and_be_replayed(
     replay = json.loads(capsys.readouterr().out)
     assert replay["tie_seed_used"] == code
     assert replay["miss_positions"] == report["miss_positions"]
+
+
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+def test_check_matches_the_saved_plan_when_given_the_same_windows(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    files = ["--calibration", str(EXAMPLES / "calibration.csv"), "--batch", str(EXAMPLES / "clustered.csv")]
+    assert main(["audit", "--plan", str(EXAMPLES / "plan.json"), *files, "--json"]) == 0
+    planned = json.loads(capsys.readouterr().out)
+    assert main(["check", *files, "--coverage", "0.9", "--windows", "4,7", "--json"]) == 0
+    direct = json.loads(capsys.readouterr().out)
+    assert direct["plan"]["rank"] == planned["plan"]["rank"] == 36
+    assert direct["p_values"] == planned["p_values"]
+    assert direct["alert"] is True
+
+
+def test_check_chooses_windows_from_the_batch_length_alone(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["check", "--calibration", str(EXAMPLES / "calibration.csv"),
+                 "--batch", str(EXAMPLES / "dispersed.csv"), "--coverage", "0.9", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["plan"]["windows"] == [4, 8]
+    assert report["alert"] is False
+
+
+def test_check_reports_too_few_calibration_scores(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["check", "--calibration", str(EXAMPLES / "calibration.csv"),
+              "--batch", str(EXAMPLES / "dispersed.csv"), "--coverage", "0.99"])
+    assert "At least 99 are needed" in capsys.readouterr().err
