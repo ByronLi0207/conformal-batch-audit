@@ -87,6 +87,7 @@ All p-values are exact `Fraction` objects.
 ## More
 
 - [docs/index.html](docs/index.html) is a page where the misses can be moved around by hand. It works from a local copy.
+- [docs/details.md](docs/details.md) covers plan files, tie handling and the JSON fields.
 - [paper/method.md](paper/method.md) has the derivation.
 - [validation/README.md](validation/README.md) lists the checks against brute-force enumeration, R and simulation, and two replays on public weather forecasts.
 
