@@ -160,8 +160,10 @@
     <p>An additional miss can increase the product p-value because the conditional scan uses a different total. The count-only p-value decreases as misses are added. For intervals that always cover cutoff ties, freeze a closed-endpoint plan with <code>plan --closed</code>.</p>
 
     <h2 id="reproduce">Installation and reproduction</h2>
-    <p>Install from GitHub and run the example on the bundled scores. In a checkout, <code>make all</code> regenerates the validation outputs and browser tables.</p>
+    <p>Install from GitHub and clone the repository for the example files. In the checkout, <code>make all</code> regenerates the validation outputs and browser tables.</p>
     <pre><code>pip install git+https://github.com/ByronLi0207/conformal-batch-audit
+git clone https://github.com/ByronLi0207/conformal-batch-audit
+cd conformal-batch-audit
 conformal-batch-audit check --calibration examples/calibration.csv \
   --batch examples/clustered.csv --coverage 0.9 --windows 4,7</code></pre>
 

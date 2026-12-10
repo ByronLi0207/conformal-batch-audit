@@ -73,10 +73,10 @@ def test_audit_scores_uses_plan_and_stable_exact_output(
     [
         ("other\n1\n2\n3\n4\n5\n", "score"),
         ("score\nNaN\n2\n3\n4\n5\n", "finite"),
-        ("score\n1_._2\n2\n3\n4\n5\n", "finite ASCII decimal"),
-        ("score\n\u0661\n2\n3\n4\n5\n", "finite ASCII decimal"),
+        ("score\n1_._2\n2\n3\n4\n5\n", "finite decimal"),
+        ("score\n\u0661\n2\n3\n4\n5\n", "finite decimal"),
         ("score\n1\n2\n3\n4\n", "batch size"),
-        ("score\n1,2\n2\n3\n4\n5\n", "row 2"),
+        ("score\n1,2\n2\n3\n4\n5\n", "line 2"),
     ],
 )
 def test_invalid_csv_or_frozen_size_fails_cleanly(
@@ -90,6 +90,61 @@ def test_invalid_csv_or_frozen_size_fails_cleanly(
         main(["audit", "--plan", str(plan), "--calibration", str(cal), "--batch", str(batch)])
     assert error.value.code == 2
     assert reason in capsys.readouterr().err
+
+
+def test_score_csv_exports_work_for_check_and_frozen_audit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan, cal, batch = [tmp_path / name for name in ("plan.json", "cal.csv", "batch.csv")]
+    cal.write_bytes(b'\xef\xbb\xbf\r\n Site , ScOrE \r\nA,"1,001"\r\nA,"1,004"\r\n'
+                    b'A,"1,002"\r\nA,"1,003"\r\n')
+    batch.write_bytes(b'\xef\xbb\xbf sCORe , Owner , Note \r\n"1,000",A,\r\n\r\n  \r\n'
+                      b'"1,005",A,"two\r\nlines"\r\n"1,006",A,\r\n"1,002",A,\r\n')
+    files = ["--calibration", str(cal), "--batch", str(batch)]
+    assert main(["check", *files, "--coverage", "0.6", "--windows", "2", "--json"]) == 0
+    direct = json.loads(capsys.readouterr().out)
+    assert direct["threshold"] == 1003
+    assert direct["miss_positions"] == [2, 3]
+
+    assert main(["plan", "--n-calibration", "4", "--rank", "3", "--batch-size", "4",
+                 "--windows", "2", *files]) == 0
+    plan.write_text(capsys.readouterr().out, encoding="utf-8")
+    assert main(["audit", "--plan", str(plan), *files, "--json"]) == 0
+    frozen = json.loads(capsys.readouterr().out)
+    assert frozen["miss_positions"] == direct["miss_positions"]
+    assert frozen["p_values"] == direct["p_values"]
+    assert frozen["plan"]["input_sha256"]["batch"] == sha256(batch.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "csv_text, location, repair",
+    [
+        ('site,score\nA,\n', "line 2, column 'score'", "missing value"),
+        ('score\n""\n', "line 2, column 'score'", "missing value"),
+        ('site,score\nA\n', "line 2, column 'score'", "missing field"),
+        ('score,site\n1,200,A\n', "line 2, column 3", "quote values with commas"),
+        ('\n Score ,score\n', "line 2, column 'score'", "duplicate header"),
+        ('score,site,site\n', "line 1, column 'site'", "duplicate header"),
+        ('\nsite\nA\n', "line 2, column 'score'", "missing required column"),
+        ('score\n"4"x\n', "line 2", "check the quoting"),
+        ('site,score\n"two\nlines",oops\n', "line 2, column 'score'", "finite decimal"),
+        ('score\n\n  \n', "line 1", "expected at least one data row"),
+    ],
+)
+def test_score_csv_errors_give_location_and_repair(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], csv_text: str, location: str, repair: str,
+) -> None:
+    cal, batch = [tmp_path / name for name in ("cal.csv", "batch.csv")]
+    write_scores(cal, [1, 2, 3, 4])
+    batch.write_text(csv_text, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(["check", "--calibration", str(cal), "--batch", str(batch), "--coverage", "0.6"])
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert f"{batch}: {location}" in output.err
+    assert repair in output.err
 
 
 def test_invalid_alpha_is_reported(capsys: pytest.CaptureFixture[str]) -> None:
@@ -554,6 +609,32 @@ def test_check_chooses_windows_from_the_batch_length_alone(
     report = json.loads(capsys.readouterr().out)
     assert report["plan"]["windows"] == [4, 8]
     assert report["alert"] is False
+
+
+def test_check_defaults_to_the_only_window_for_a_single_row(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calibration, batch = tmp_path / "cal.csv", tmp_path / "batch.csv"
+    write_scores(calibration, [0])
+    write_scores(batch, [1])
+
+    assert main(["check", "--calibration", str(calibration), "--batch", str(batch),
+                 "--coverage", "0.5", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["plan"]["windows"] == [1]
+    assert report["miss_positions"] == [1]
+    assert report["p_values"]["scan"]["exact"] == "1"
+    assert report["p_values"]["product"]["exact"] == "1/2"
+
+
+def test_check_reports_infinite_coverage_as_an_input_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["check", "--calibration", str(EXAMPLES / "calibration.csv"),
+              "--batch", str(EXAMPLES / "dispersed.csv"), "--coverage", "Infinity"])
+    assert error.value.code == 2
+    assert "coverage must be a decimal such as 0.9" in capsys.readouterr().err
 
 
 def test_check_reports_too_few_calibration_scores(capsys: pytest.CaptureFixture[str]) -> None:

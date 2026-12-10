@@ -57,37 +57,15 @@ def parse_alpha(value: str) -> Fraction:
     return alpha
 
 
-def _parse_scores(path: Path, file: TextIO) -> list[Decimal]:
-    reader = csv.DictReader(file, strict=True)
-    if not reader.fieldnames or reader.fieldnames.count("score") != 1:
-        raise ValueError(f"{path}: expected exactly one column named score")
-    if len(set(reader.fieldnames)) != len(reader.fieldnames):
-        raise ValueError(f"{path}: duplicate CSV headers")
-    scores = []
-    for row in reader:
-        if None in row or None in row.values():
-            raise ValueError(f"{path}: row {reader.line_num} has the wrong number of fields")
-        literal = row["score"].strip(" \t\r\n\f\v")
-        message = f"{path}: row {reader.line_num} must have a finite ASCII decimal score"
-        if not _ASCII_DECIMAL.fullmatch(literal):
-            raise ValueError(message)
-        try:
-            score = Decimal(literal)
-        except InvalidOperation as error:
-            raise ValueError(message) from error
-        if not score.is_finite():
-            raise ValueError(message)
-        scores.append(score)
-    return scores
+def _csv_rows(path: Path, file: TextIO) -> Iterator[tuple[int, list[str]]]:
+    physical_line = ""
 
+    def track_lines() -> Iterator[str]:
+        nonlocal physical_line
+        for physical_line in file:
+            yield physical_line
 
-def read_scores(path: Path) -> list[Decimal]:
-    with path.open(encoding="utf-8-sig", newline="") as file:
-        return _parse_scores(path, file)
-
-
-def _interval_rows(path: Path, file: TextIO) -> Iterator[tuple[int, list[str]]]:
-    reader = csv.reader(file, strict=True, skipinitialspace=True)
+    reader = csv.reader(track_lines(), strict=True, skipinitialspace=True)
     while True:
         line = reader.line_num + 1
         try:
@@ -95,13 +73,16 @@ def _interval_rows(path: Path, file: TextIO) -> Iterator[tuple[int, list[str]]]:
         except StopIteration:
             return
         except csv.Error as error:
-            raise ValueError(f"{path}: line {line}: invalid CSV ({error})") from error
-        if row and (len(row) > 1 or row[0].strip()):
+            raise ValueError(f"{path}: line {line}: invalid CSV ({error}); check the quoting and separators") from error
+        # An empty quoted cell is a field. Only skip blank physical lines.
+        if row and (reader.line_num != line or physical_line.strip()):
             yield line, row
 
 
-def _interval_decimal(literal: str, location: str) -> Decimal:
+def _csv_decimal(literal: str, location: str) -> Decimal:
     literal = literal.strip()
+    if not literal:
+        raise ValueError(f"{location}: missing value; enter a finite decimal")
     if _GROUPED_DECIMAL.fullmatch(literal):
         literal = literal.replace(",", "")
     if _ASCII_DECIMAL.fullmatch(literal):
@@ -111,7 +92,52 @@ def _interval_decimal(literal: str, location: str) -> Decimal:
                 return value
         except InvalidOperation:
             pass
-    raise ValueError(f"{location}: expected a finite decimal with optional thousands grouping")
+    raise ValueError(f'{location}: expected a finite decimal such as 12.5; quote grouped values like "1,008"')
+
+
+def _csv_values(
+    path: Path, file: TextIO, columns: tuple[str, ...], *, unique_headers: bool = False,
+) -> Iterator[tuple[str, tuple[Decimal, ...]]]:
+    rows = _csv_rows(path, file)
+    header_line, fields = next(rows, (1, []))
+    header = [field.strip().casefold() for field in fields]
+    for name in columns:
+        occurrences = header.count(name)
+        if occurrences == 0:
+            raise ValueError(f"{path}: line {header_line}, column {name!r}: missing required column")
+        if occurrences > 1:
+            raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header; keep one column")
+    if unique_headers:
+        seen = set()
+        for name in fields:
+            if name in seen:
+                raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header; rename one column")
+            seen.add(name)
+    indices = [header.index(name) for name in columns]
+
+    line = header_line
+    for line, row in rows:
+        location = f"{path}: line {line}"
+        if len(row) < len(header):
+            name = header[len(row)]
+            column = repr(name) if name else str(len(row) + 1)
+            raise ValueError(f"{location}, column {column}: missing field; add a cell for this column")
+        if len(row) > len(header):
+            raise ValueError(f"{location}, column {len(header) + 1}: extra field; quote values with commas")
+        values = tuple(_csv_decimal(row[index], f"{location}, column {name!r}")
+                       for name, index in zip(columns, indices))
+        yield location, values
+    if line == header_line:
+        raise ValueError(f"{path}: line {header_line}: expected at least one data row below the header")
+
+
+def _parse_scores(path: Path, file: TextIO) -> list[Decimal]:
+    return [score for _, (score,) in _csv_values(path, file, ("score",), unique_headers=True)]
+
+
+def read_scores(path: Path) -> list[Decimal]:
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        return _parse_scores(path, file)
 
 
 def _interval_difference(context: Context, left: Decimal, right: Decimal, location: str) -> Decimal:
@@ -129,32 +155,11 @@ def read_intervals(path: Path) -> list[Decimal]:
                       traps=[Inexact, InvalidOperation, Overflow])
     scores = []
     with path.open(encoding="utf-8-sig", newline="") as file:
-        rows = _interval_rows(path, file)
-        header_line, fields = next(rows, (1, []))
-        header = [field.strip().casefold() for field in fields]
-        for name in _INTERVAL_COLUMNS:
-            occurrences = header.count(name)
-            if occurrences == 0:
-                raise ValueError(f"{path}: line {header_line}, column {name!r}: missing required column")
-            if occurrences > 1:
-                raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header")
-        indices = [header.index(name) for name in _INTERVAL_COLUMNS]
-        for line, row in rows:
-            location = f"{path}: line {line}"
-            if len(row) < len(header):
-                name = header[len(row)]
-                column = repr(name) if name else str(len(row) + 1)
-                raise ValueError(f"{location}, column {column}: missing field")
-            if len(row) > len(header):
-                raise ValueError(f"{location}, column {len(header) + 1}: extra field; quote values with commas")
-            y, lower, upper = (_interval_decimal(row[index], f"{location}, column {name!r}")
-                               for name, index in zip(_INTERVAL_COLUMNS, indices))
+        for location, (y, lower, upper) in _csv_values(path, file, _INTERVAL_COLUMNS):
             if lower > upper:
                 raise ValueError(f"{location}, column 'upper': must be greater than or equal to lower")
             scores.append(max(_interval_difference(context, lower, y, f"{location}, column 'lower'"),
                               _interval_difference(context, y, upper, f"{location}, column 'upper'")))
-    if not scores:
-        raise ValueError(f"{path}: line {header_line}: expected at least one interval row below the header")
     return scores
 
 
@@ -443,7 +448,7 @@ def print_report(report: dict) -> None:
 def parse_coverage(value: str) -> Fraction:
     try:
         coverage = Fraction(Decimal(value.strip()))
-    except (InvalidOperation, ValueError) as error:
+    except (InvalidOperation, OverflowError, ValueError) as error:
         raise ValueError("coverage must be a decimal such as 0.9") from error
     if not 0 < coverage < 1:
         raise ValueError("coverage must be strictly between zero and one")
@@ -451,7 +456,9 @@ def parse_coverage(value: str) -> Fraction:
 
 
 def default_windows(batch_size: int) -> tuple[int, ...]:
-    """Two scan widths fixed by the batch length alone: about a tenth and a fifth of it."""
+    """Choose the only window for a singleton, or widths based on batch length."""
+    if batch_size == 1:
+        return (1,)
     widths = {max(2, round(batch_size / 10)), max(3, round(batch_size / 5))}
     return tuple(sorted(width for width in widths if width <= batch_size))
 

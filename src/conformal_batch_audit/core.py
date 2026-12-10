@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from fractions import Fraction
 from heapq import heappop, heappush
 from itertools import accumulate, chain, repeat
-from math import comb, factorial, isfinite
+from math import comb, factorial, gcd, isfinite
 from numbers import Integral, Rational, Real
 from secrets import randbelow
 from types import MappingProxyType
@@ -16,11 +16,11 @@ Probability = Union[int, float, Fraction]
 Score = Union[int, float, Fraction]
 _ONE = Fraction(1)
 _ZERO = Fraction(0)
-# Conservative bound for the two generations of packed state polynomials.
-_MAX_PACKED_BYTES = 128 * 1024 ** 2
+# Workspace budget for the exact count and window tables.
+_MAX_EXACT_WORKSPACE_BYTES = 128 * 1024 ** 2
 _WORKSPACE_ERROR = (
     "window state table exceeds the 128 MiB exact-workspace budget; "
-    "use shorter windows or a smaller batch"
+    "use shorter clustering windows or a smaller batch fixed in advance"
 )
 
 
@@ -368,7 +368,7 @@ def _compress_transitions(
 
 
 def _raw_state_count(history: int) -> int:
-    state_limit = _MAX_PACKED_BYTES // 256
+    state_limit = _MAX_EXACT_WORKSPACE_BYTES // 256
     if history >= state_limit.bit_length():
         raise ValueError(_WORKSPACE_ERROR)
     return 1 << history
@@ -430,7 +430,7 @@ def _capped_counts(m: int, signature: tuple[tuple[int, int], ...]) -> tuple[int,
 
     # Once a full suffix exists, the same transitions apply at each position.
     labels, transitions = _capped_automaton(popcount, constraints)
-    if _packed_workspace_bytes(len(transitions), encoded_length) > _MAX_PACKED_BYTES:
+    if _packed_workspace_bytes(len(transitions), encoded_length) > _MAX_EXACT_WORKSPACE_BYTES:
         raise ValueError(_WORKSPACE_ERROR)
     generation = [0] * len(transitions)
     for prefix in allowed:
@@ -465,10 +465,23 @@ def _maximum_capped_count(m: int, signature: tuple[tuple[int, int], ...]) -> int
 
 
 def preflight_plan(plan: AuditPlan) -> None:
-    """Check suffix workspace for a plan before allocating inference tables."""
+    """Check exact table workspace before allocating inference tables."""
     if not isinstance(plan, AuditPlan):
         raise TypeError("plan must be an AuditPlan")
     m = plan.batch_size
+    total = plan.n_calibration + 1
+    iid_base = total // gcd(total, plan.rank)
+    # The reduced binomial mass denominators retain at least this many bits.
+    # Each prime exponent in C(m, k) is at most floor(log2(m)), by counting
+    # carries in that prime base. The probability numerators are coprime to iid_base.
+    mass_bits = (m - (m.bit_length() - 1)) * (iid_base.bit_length() - 1)
+    # Subtracting adjacent tails gives a mass. The two tail denominators
+    # together must store at least as many bits as that mass denominator.
+    if (m // 2) * mass_bits > 8 * _MAX_EXACT_WORKSPACE_BYTES:
+        raise ValueError(
+            f"exact count tables for {m:,} batch rows exceed the 128 MiB exact-workspace budget; "
+            "use a smaller batch fixed in advance"
+        )
     widths = tuple(w for w in plan.windows if w < m)
     width = max(widths, default=1)
     if width == 1:
@@ -476,7 +489,7 @@ def preflight_plan(plan: AuditPlan) -> None:
     # With k equal to the longest proper width, its all-miss window gives
     # the unique smallest local tail. Its (width - 1) cap must be processed.
     raw_states = _raw_state_count(width - 1)
-    if _packed_workspace_bytes(raw_states, (m + 1) * ((m + 8) // 8)) <= _MAX_PACKED_BYTES:
+    if _packed_workspace_bytes(raw_states, (m + 1) * ((m + 8) // 8)) <= _MAX_EXACT_WORKSPACE_BYTES:
         return
 
     capacities: dict[tuple[tuple[int, int], ...], int] = {}
@@ -489,11 +502,11 @@ def preflight_plan(plan: AuditPlan) -> None:
                     history = active[-1][0] - 1
                     states = _raw_state_count(history)
                     _, encoded_length = _packed_layout(m, history, active)
-                    if _packed_workspace_bytes(states, encoded_length) > _MAX_PACKED_BYTES:
+                    if _packed_workspace_bytes(states, encoded_length) > _MAX_EXACT_WORKSPACE_BYTES:
                         popcount = [bin(word).count("1") for word in range(states * 2)]
                         constraints = [(w, (1 << w) - 1, cap) for w, cap in active]
                         _, transitions = _capped_automaton(popcount, constraints)
-                        if _packed_workspace_bytes(len(transitions), encoded_length) > _MAX_PACKED_BYTES:
+                        if _packed_workspace_bytes(len(transitions), encoded_length) > _MAX_EXACT_WORKSPACE_BYTES:
                             raise ValueError(_WORKSPACE_ERROR)
                 capacities[signature] = _maximum_capped_count(m, signature)
             # Caps are upper bounds. Deleting ones preserves feasibility, so

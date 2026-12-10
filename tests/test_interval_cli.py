@@ -77,6 +77,7 @@ def test_interval_scores_keep_decimal_differences_near_the_cutoff(
         ("\nY,Lower\n3,1\n", "line 2, column 'upper'", "missing required column"),
         ("y,lower,Upper,upper\n", "line 1, column 'upper'", "duplicate header"),
         ("y,lower,upper\n\n2,1\n", "line 3, column 'upper'", "missing field"),
+        ('y,lower,upper\n""\n2,1,3\n3,1,4\n', "line 2, column 'lower'", "missing field"),
         ("y,lower,upper\n1,200,1,3\n", "line 2, column 4", "quote values with commas"),
         ('y,lower,upper\n"12,34",1,3\n', "line 2, column 'y'", "finite decimal"),
         ("y,lower,upper\n2,NaN,3\n", "line 2, column 'lower'", "finite decimal"),

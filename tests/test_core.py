@@ -302,6 +302,18 @@ def test_workspace_guard_precedes_inference_table_construction(monkeypatch, batc
         ExactAudit(AuditPlan(39, 36, batch_size, windows))
 
 
+@pytest.mark.parametrize("windows", [(1,), (30_000,)])
+def test_count_table_workspace_guard_applies_without_clustering(monkeypatch, windows):
+    from conformal_batch_audit import core
+
+    def reject_table_build(*_):
+        pytest.fail("the guard should run before any inference table is built")
+
+    monkeypatch.setattr(core, "_beta_binomial_mass", reject_table_build)
+    with pytest.raises(ValueError, match=r"30,000 batch rows.*use a smaller batch"):
+        ExactAudit(AuditPlan(60_000, 54_001, 30_000, windows))
+
+
 def test_long_window_spanning_whole_batch_does_not_need_suffix_states():
     audit = ExactAudit(AuditPlan(4, 4, 22, (22,)))
     scored = audit.evaluate([1] * 22)

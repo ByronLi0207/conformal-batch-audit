@@ -1,6 +1,6 @@
 # Plan files, input format and JSON output
 
-Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Use separate CSVs with a `score` header and finite ASCII decimal values, optionally in scientific notation. Larger scores indicate poorer conformity. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
+Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Use separate UTF-8 CSVs with a `score` header and finite ASCII decimal values. Scientific notation and quoted thousands grouping are accepted. Larger scores indicate poorer conformity. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
 
 ```sh
 uv run --locked conformal-batch-audit plan --n-calibration 39 --rank 36 \
