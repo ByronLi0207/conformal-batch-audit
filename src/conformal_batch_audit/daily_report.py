@@ -10,8 +10,14 @@ from .cli import _append_headers, _csv_rows, parse_coverage
 from .report_io import parse_date, parse_timestamp, write_report
 
 
-_HEADERS = ["Batch date", "Rows", "Audited coverage (%)", "Strongest window start (UTC)",
-            "Strongest window end (UTC)", "Detail file", "Target coverage (%)", "Cutoff rank", "Windows (rows)"]
+_CSV_COLUMNS = ("Batch date", "Rows", "Audited coverage (%)", "Strongest window start (UTC)",
+                "Strongest window end (UTC)", "Detail file")
+_MARKDOWN_COLUMNS = ("Batch date", "Audit decision", "Audited coverage", "Strongest window (UTC)", "Detail file")
+_PLAN_NOTES = {
+    "Target coverage (%)": "Target coverage is {}%.",
+    "Cutoff rank": "Cutoff rank is {}.",
+    "Windows (rows)": "Window widths are {} rows.",
+}
 _TIME_COLUMNS = ("target_hour_utc", "timestamp", "time")
 
 
@@ -91,7 +97,7 @@ def _window_times(path: Path, report: dict, names: list[str],
                      "such as 2024-01-16T06:00:00Z")
 
 
-def _read_json(path: Path) -> tuple[dict, str]:
+def _read_json(path: Path) -> tuple[dict, str, bool]:
     try:
         with path.open(encoding="utf-8-sig") as file:
             report = json.load(file)
@@ -104,6 +110,9 @@ def _read_json(path: Path) -> tuple[dict, str]:
         size, rank, widths = plan["batch_size"], plan["rank"], plan["windows"]
         misses = report["miss_positions"]
         window = report["strongest_window"]
+        alert = report.get("alert", report.get("product_alert"))
+        if type(alert) is not bool:
+            raise ValueError("missing or invalid audit decision")
         if type(size) is not int or size < 1 or type(rank) is not int or rank < 1:
             raise ValueError("invalid batch size or cutoff rank")
         if not widths or any(type(width) is not int or not 1 <= width <= size for width in widths):
@@ -126,32 +135,61 @@ def _read_json(path: Path) -> tuple[dict, str]:
         target = f"{100 * float(parse_coverage(plan['coverage'])):.8g}" if "coverage" in plan else ""
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"{path}: invalid audit fields ({error}); use output from audit --json") from error
-    return report, target
+    return report, target, alert
 
 
 def daily_report(batches: Sequence[Sequence[str]], *, output: Path, markdown: bool, overwrite: bool) -> None:
     inputs = []
-    daily: dict[date, list[object]] = {}
+    dates: set[date] = set()
+    rows = []
+    alerts = 0
     for date_text, json_file, detail_file in batches:
         json_path, detail_path = Path(json_file), Path(detail_file)
         try:
             day = parse_date(date_text)
         except ValueError as error:
             raise ValueError(f"{json_path}: --day {date_text!r}: {error}") from error
-        if day in daily:
+        if day in dates:
             raise ValueError(f"{json_path}: duplicate batch date {day}; supply one --day per batch date")
-        report, target = _read_json(json_path)
+        report, target, alert = _read_json(json_path)
         names, records = _read_details(detail_path, report)
         start, end = _window_times(detail_path, report, names, records)
         plan = report["plan"]
-        daily[day] = [day.isoformat(), plan["batch_size"], f"{100 * report['coverage']:.2f}", start, end,
-                      os.path.relpath(detail_path, output.parent), target, plan["rank"],
-                      ", ".join(map(str, plan["windows"]))]
+        size = plan["batch_size"]
+        coverage = f"{100 * report['coverage']:.2f}"
+        detail = os.path.relpath(detail_path, output.parent)
+        settings = (target, plan["rank"], ", ".join(map(str, plan["windows"])))
+        decision = "Alert" if alert else "No alert"
+        if markdown:
+            covered = f"{size - report['miss_count']}/{size} ({coverage}%)"
+            window = f"{start} to {end}" if start else ""
+            rows.append((day.isoformat(), decision, covered, window, Path(detail).as_posix(), *settings))
+        else:
+            rows.append((day.isoformat(), size, coverage, start, end, detail, *settings, decision))
         inputs.extend((json_path, detail_path))
+        dates.add(day)
+        alerts += int(alert)
 
-    write_report(output, _HEADERS, (daily[day] for day in sorted(daily)), inputs, markdown=markdown,
-                 overwrite=overwrite, preamble=("Coverage uses the audited cutoff for each batch.",),
-                 link_columns=(5,))
-    days = "day" if len(daily) == 1 else "days"
-    print(f"Summarized {len(daily)} {days} of audited coverage.")
+    columns = (*_MARKDOWN_COLUMNS, *_PLAN_NOTES) if markdown else (*_CSV_COLUMNS, *_PLAN_NOTES, "Audit decision")
+    included = []
+    notes = []
+    for index, (name, values) in enumerate(zip(columns, zip(*rows))):
+        if all(value == "" for value in values):
+            continue
+        if markdown and name in _PLAN_NOTES and len(set(values)) == 1:
+            notes.append(_PLAN_NOTES[name].format(values[0]))
+        else:
+            included.append(index)
+
+    headers = [columns[index] for index in included]
+    preamble = ["Coverage uses the audited cutoff for each batch."]
+    if notes:
+        preamble.append(" ".join(notes))
+    links = (headers.index("Detail file"),) if markdown else ()
+    write_report(output, headers, ([row[index] for index in included] for row in rows), inputs,
+                 markdown=markdown, overwrite=overwrite, preamble=preamble, link_columns=links)
+
+    day_label = "day" if len(rows) == 1 else "days"
+    alert_label = "alert" if alerts == 1 else "alerts"
+    print(f"Summarized {len(rows)} {day_label} of audited coverage ({alerts} {alert_label}).")
     print(f"Wrote {output}.")

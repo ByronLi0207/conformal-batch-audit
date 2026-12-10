@@ -1,5 +1,6 @@
 import csv
 from fractions import Fraction
+import json
 from pathlib import Path
 
 import pytest
@@ -45,8 +46,8 @@ def test_summarize_audits_csv(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert main(["summarize-audits", "--day", "1/17/2024", str(covered_report), str(covered_detail),
                  "--day", "2024-01-16", str(report), str(detail), "--output", str(output)]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert "2 days" in lines[0] and "audited" in lines[0].lower()
-    assert str(output) in lines[-1]
+    assert lines[0] == "Summarized 2 days of audited coverage (1 alert)."
+    assert Path(lines[-1].removeprefix("Wrote ").removesuffix(".")) == output
 
     # Forecasts are points. Sort absolute calibration errors independently,
     # then count containment in the symmetric band after the rank-153 expansion.
@@ -61,32 +62,42 @@ def test_summarize_audits_csv(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         rows = list(reader)
         assert reader.fieldnames == ["Batch date", "Rows", "Audited coverage (%)", "Strongest window start (UTC)",
                                      "Strongest window end (UTC)", "Detail file", "Target coverage (%)",
-                                     "Cutoff rank", "Windows (rows)"]
+                                     "Cutoff rank", "Windows (rows)", "Audit decision"]
     first, second = rows
-    assert first["Batch date"] == "2024-01-16"
-    assert int(first["Rows"]) == 24
-    assert float(first["Audited coverage (%)"]) == pytest.approx(100 * float(Fraction(covered, 24)), abs=0.01)
-    assert first["Strongest window start (UTC)"] == "2024-01-16T06:00:00Z"
-    assert first["Strongest window end (UTC)"] == "2024-01-16T09:00:00Z"
-    assert first["Detail file"] == "flags #1.csv"
-    assert float(first["Target coverage (%)"]) == 90
-    assert int(first["Cutoff rank"]) == 153
-    assert first["Windows (rows)"] == "4, 7"
-    assert second["Batch date"] == "2024-01-17"
-    assert float(second["Audited coverage (%)"]) == 100
-    assert second["Strongest window start (UTC)"] == second["Strongest window end (UTC)"] == ""
+    assert first["Batch date"] == "2024-01-17"
+    assert first["Audit decision"] == "No alert"
+    assert float(first["Audited coverage (%)"]) == 100
+    assert first["Strongest window start (UTC)"] == first["Strongest window end (UTC)"] == ""
+    assert second["Batch date"] == "2024-01-16"
+    assert second["Audit decision"] == "Alert"
+    assert int(second["Rows"]) == 24
+    assert float(second["Audited coverage (%)"]) == pytest.approx(100 * float(Fraction(covered, 24)), abs=0.01)
+    assert second["Strongest window start (UTC)"] == "2024-01-16T06:00:00Z"
+    assert second["Strongest window end (UTC)"] == "2024-01-16T09:00:00Z"
+    assert second["Detail file"] == "flags #1.csv"
+    assert float(second["Target coverage (%)"]) == 90
+    assert int(second["Cutoff rank"]) == 153
+    assert second["Windows (rows)"] == "4, 7"
 
 
 def test_summarize_audits_markdown_links_to_detail(tmp_path: Path, capsys: pytest.CaptureFixture[str],
                                                     day_files: tuple[Path, Path, Path, Path]) -> None:
-    report, detail, _, _ = day_files
-    output = tmp_path / "daily.md"
-    assert main(["summarize-audits", "--day", "2024/01/16", str(report), str(detail),
+    report, detail, covered_report, covered_detail = day_files
+    share = tmp_path / "share"
+    share.mkdir()
+    output = share / "daily.md"
+    assert main(["summarize-audits", "--day", "2024-01-17", str(covered_report), str(covered_detail),
+                 "--day", "2024/01/16", str(report), str(detail),
                  "--format", "markdown", "--output", str(output)]) == 0
-    assert "1 day" in capsys.readouterr().out
+    assert "2 days" in capsys.readouterr().out
     result = output.read_text(encoding="utf-8")
-    assert "Audited coverage (%)" in result
-    assert "[flags #1.csv](flags%20%231.csv)" in result
+    assert "Target coverage is 90%. Cutoff rank is 153. Window widths are 4, 7 rows." in result
+    header, _, first, second = [line for line in result.splitlines() if line.startswith("|")]
+    assert header == "| Batch date | Audit decision | Audited coverage | Strongest window (UTC) | Detail file |"
+    assert first.startswith("| 2024-01-17 | No alert | 24/24 (100.00%) |  |")
+    assert second.startswith("| 2024-01-16 | Alert | 17/24 (")
+    assert "2024-01-16T06:00:00Z to 2024-01-16T09:00:00Z" in second
+    assert "[../flags #1.csv](../flags%20%231.csv)" in second
 
 
 def test_summarize_audits_rejects_a_different_detail_file(tmp_path: Path, capsys: pytest.CaptureFixture[str],
@@ -101,6 +112,20 @@ def test_summarize_audits_rejects_a_different_detail_file(tmp_path: Path, capsys
     assert f"{wrong_detail}: line 2, column 'missed'" in captured.err
     assert "matching" in captured.err
     assert not output.exists()
+
+
+def test_summarize_audits_omits_empty_window_columns(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                                      day_files: tuple[Path, Path, Path, Path]) -> None:
+    _, _, report, detail = day_files
+    output = tmp_path / "daily.csv"
+    detail.write_text(detail.read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
+    assert main(["summarize-audits", "--day", "2024-01-17", str(report), str(detail), "--output", str(output)]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "Summarized 1 day of audited coverage (0 alerts)."
+    with output.open(encoding="utf-8-sig", newline="") as file:
+        row = next(csv.DictReader(file))
+    assert "Strongest window start (UTC)" not in row
+    assert "Strongest window end (UTC)" not in row
+    assert row["Audit decision"] == "No alert"
 
 
 @pytest.mark.parametrize("date_text, problem", [("2024-02-30", "invalid date"), ("1/16/2024", "duplicate batch date")])
@@ -118,16 +143,18 @@ def test_summarize_audits_validates_day_labels(tmp_path: Path, capsys: pytest.Ca
 def test_summarize_audits_uses_explicit_endpoint_ids_and_converts_offsets(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    calibration, batch, detail, report, output = (
-        tmp_path / name for name in ("cal.csv", "batch.csv", "flags.csv", "audit.json", "daily.csv")
+    calibration, batch, plan, detail, report, output = (
+        tmp_path / name for name in ("cal.csv", "batch.csv", "plan.json", "flags.csv", "audit.json", "daily.csv")
     )
     calibration.write_text("score\n" + "\n".join(str(i) for i in range(1, 10)) + "\n", encoding="utf-8")
     batch.write_text("score, Delivery Time ,Time,row_number,missed\n" + "".join(
         f"{score},2026-10-19T{hour:02d}:00:00-07:00,{hour:02d}:00,reading-{hour},n/a\n"
         for hour, score in enumerate([1, 10, 11, 3, 4], start=13)
     ), encoding="utf-8")
-    main(["check", "--calibration", str(calibration), "--batch", str(batch), "--coverage", "0.8",
-          "--closed", "--windows", "2", "--json", "--id-column", "delivery time", "--misses-output", str(detail)])
+    plan.write_text(json.dumps({"n_calibration": 9, "rank": 8, "batch_size": 5, "windows": [2],
+                                "alpha": "1/10000", "tie_seed": None}), encoding="utf-8")
+    assert main(["audit", "--plan", str(plan), "--calibration", str(calibration), "--batch", str(batch),
+                 "--closed", "--json", "--id-column", "delivery time", "--misses-output", str(detail)]) == 0
     report.write_text(capsys.readouterr().out, encoding="utf-8")
     command = ["summarize-audits", "--day", "2026-10-19", str(report), str(detail), "--output", str(output)]
     assert main(command) == 0
@@ -135,6 +162,8 @@ def test_summarize_audits_uses_explicit_endpoint_ids_and_converts_offsets(
         row = next(csv.DictReader(file))
     assert row["Strongest window start (UTC)"] == "2026-10-19T21:00:00Z"
     assert row["Strongest window end (UTC)"] == "2026-10-19T22:00:00Z"
+    assert row["Audit decision"] == "No alert"
+    assert "Target coverage (%)" not in row
 
     detail.write_text(detail.read_text(encoding="utf-8").replace("T14:00:00-07:00", "T14:15:00-07:00"),
                       encoding="utf-8")

@@ -119,11 +119,17 @@ conformal-batch-audit audit --plan count-plan.json \
 
 ## Read exact values in JSON
 
-The [score plan example](#save-a-plan-for-score-files) runs the audit with `--json`.
+Use the bundled feeder example to see exact p-values and original window IDs.
+
+```sh
+conformal-batch-audit check --intervals --closed --coverage 0.9 --windows 3,4 \
+  --calibration examples/interval-calibration.csv --batch examples/feeder-batch.csv \
+  --id-column reading_id --json
+```
 
 In JSON, `exact` stores the rational used in the alarm comparison. Ordinary rational strings use decimal integers. A very large rational uses hexadecimal integer components and declares `exact_encoding: "hex"` next to `exact`. Size fields similarly use `exact_alarm_size_encoding` or `exact_product_size_encoding`. The `alpha` field accepts exact fractions and can store a larger one as a self-identifying `0xNUM/0xDEN` string. When a positive p-value rounds to zero in binary64, the JSON gives a null `value` and a nonzero decimal `scientific` string. The text report shows the exact decision p-value if its usual display would change the apparent comparison with alpha.
 
-When there is a strongest window, `strongest_window` gives its first and last row numbers and its miss count. With `--id-column` on `check` or `audit`, `strongest_window_endpoints` also gives `column`, `start_id`, and `end_id`. The IDs use the original CSV strings, including leading zeros. Without a strongest window, `strongest_window` is null and the endpoint field is absent. Add `--json` to the [feeder check](#locate-missed-predictions) to see these fields.
+When there is a strongest window, `strongest_window` gives its first and last row numbers and its miss count. With `--id-column` on `check` or `audit`, `strongest_window_endpoints` also gives `column`, `start_id`, and `end_id`. The IDs use the original CSV strings, including leading zeros. Without a strongest window, `strongest_window` is null and the endpoint field is absent.
 
 ## Locate missed predictions
 
@@ -171,19 +177,18 @@ conformal-batch-audit review-intervals --batch examples/synthetic-dayahead.csv \
 Original interval coverage: 50.0% (3/6 covered).
 Outside the interval: 1 below, 2 above.
 Largest miss: 25.5 MW above the upper limit at 2026-10-19T23:00:00Z (model da-v2).
-Unit: MW. Endpoints count as covered. Columns used: actual 'actual_load_mw', lower 'p05_load_mw', upper 'p95_load_mw', time 'target_hour_utc', model 'model_version'.
 Wrote issued-review.csv.
 ```
 
-The output keeps every original column and row in order. It adds `Review time`, `Direction`, `Amount outside interval`, and `Unit`. The amount is the distance from the limit crossed, or zero for a covered row. The example's largest miss is `1,275.5 - 1,250 = 25.5 MW`. Ties for the largest miss use the first input row.
+The CSV keeps every row and each nonempty original column in order. It adds `Direction` and `Amount outside interval (MW)`, using the unit you supply in the amount header. It adds `Review time` if any timestamp needs normalization. The amount is the distance from the limit crossed, or zero for a covered row. The example's largest miss is `1,275.5 - 1,250 = 25.5 MW`. Ties for the largest miss use the first input row.
 
 With no column options, the expected headers are `y`, `lower`, `upper`, `timestamp`, and `model_version`. Column matching ignores case and surrounding spaces. The actual and both limits must share the stated unit. Use a dot for decimals and quote values with thousands commas. Use an ISO time with an offset for UTC output, or use a date such as `2026-10-19`, `2026/10/19`, or `10/19/2026`. A time without a zone keeps its local clock value.
 
-CSV is UTF-8 with a byte order mark for Excel. Import keys with leading zeros as text to keep the zeros in Excel. Use `--format markdown --output issued-review.md` in place of the CSV output option to put the summary, settings, and row table in one Markdown file. Use `--overwrite-output` to replace a report.
+CSV is UTF-8 with a byte order mark for Excel. Import keys with leading zeros as text. For sharing, use `--format markdown --output issued-review.md` in place of `--output issued-review.csv`. The Markdown report shows the source keys, directions, and amounts, with shared input fields above the table. Use `--overwrite-output` to replace a report.
 
 ## Summarize daily audits
 
-To share daily results from `audit --json`, give each operating date, JSON report, and matching `--misses-output` file. Use `--id-column` with the timestamp column when you run the audit. Run this example from the repository root with the [New England electricity demand inputs](case-isne.md).
+Create `isne-audit.json` and `isne-misses.csv` with the plan and audit commands below, using the bundled [New England electricity demand inputs](case-isne.md). Give the summary each operating date, JSON report, and matching `--misses-output` file. Use `--id-column` with the timestamp column when you run the audit.
 
 ```sh
 conformal-batch-audit plan --intervals --closed --coverage 0.9 \
@@ -198,15 +203,19 @@ conformal-batch-audit summarize-audits --day 2024-01-16 isne-audit.json isne-mis
 The audit exits with code 1 for this day. The summary command prints the following.
 
 ```text
-Summarized 1 day of audited coverage.
+Summarized 1 day of audited coverage (1 alert).
 Wrote daily.md.
 ```
 
-| Batch date | Rows | Audited coverage (%) | Strongest window start (UTC) | Strongest window end (UTC) | Detail file | Target coverage (%) | Cutoff rank | Windows (rows) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2024-01-16 | 24 | 70.83 | 2024-01-16T06:00:00Z | 2024-01-16T09:00:00Z | isne-misses.csv | 90 | 153 | 4, 7 |
+Coverage uses the audited cutoff for each batch.
 
-Repeat `--day DATE JSON CSV` for more days. The dates supplied set the row order. Window times require `Z` or a UTC offset and stay blank when no window stands out. Markdown links point to the detail files relative to the report. Use `--output daily.csv` without `--format markdown` for CSV.
+Target coverage is 90%. Cutoff rank is 153. Window widths are 4, 7 rows.
+
+| Batch date | Audit decision | Audited coverage | Strongest window (UTC) | Detail file |
+| --- | --- | --- | --- | --- |
+| 2024-01-16 | Alert | 17/24 (70.83%) | 2024-01-16T06:00:00Z to 2024-01-16T09:00:00Z | isne-misses.csv |
+
+Repeat `--day DATE JSON CSV` for more days. The dates supplied set the row order. Window times require `Z` or a UTC offset. The Markdown report links to the detail files relative to the report and puts shared plan settings above the table. Send the detail files with the report to keep its links usable. Use `--output daily.csv` without `--format markdown` to get separate fields for analysis.
 
 ## From Python
 

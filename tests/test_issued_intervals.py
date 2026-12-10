@@ -32,8 +32,10 @@ def test_original_coverage_directions_amounts_and_keys(tmp_path, capsys):
     with batch.open('w', encoding='utf-8-sig', newline='') as file:
         writer = csv.writer(file)
         writer.writerow([])
-        writer.writerow(headers)
-        writer.writerows([originals[0], [], *originals[1:]])
+        writer.writerow([*headers, 'Empty note'])
+        writer.writerow([*originals[0], '  '])
+        writer.writerow([])
+        writer.writerows([*row, ''] for row in originals[1:])
 
     assert review(batch, output) == 0
     printed = capsys.readouterr().out.splitlines()
@@ -43,39 +45,47 @@ def test_original_coverage_directions_amounts_and_keys(tmp_path, capsys):
         'Outside the interval: 1 below, 2 above.',
         'Largest miss: 45.5 MW above the upper limit at 2026-10-20T00:00:00Z (model v02).',
     ]
-    assert printed[-1] == f'Wrote {output}.'
+    assert printed[3:] == [f'Wrote {output}.']
     with output.open(encoding='utf-8-sig', newline='') as file:
         header, *rows = csv.reader(file)
-    assert header == [*headers, 'Review time', 'Direction_2', 'Amount outside interval', 'Unit']
+    assert header == [*headers, 'Review time', 'Direction_2', 'Amount outside interval (MW)']
     assert [row[:len(headers)] for row in rows] == originals
-    assert [row[-3] for row in rows] == ['Covered', 'Below lower limit', 'Above upper limit',
+    assert [row[-2] for row in rows] == ['Covered', 'Below lower limit', 'Above upper limit',
                                           'Covered', 'Above upper limit']
-    assert [Decimal(row[-2]) for row in rows] == list(map(Decimal, ['0', '20.25', '45.5', '0', '45.5']))
-    assert [row[-4] for row in rows] == ['2026-10-19T22:00:00Z', '2026-10-19T07:05:00',
+    assert [Decimal(row[-1]) for row in rows] == list(map(Decimal, ['0', '20.25', '45.5', '0', '45.5']))
+    assert [row[-3] for row in rows] == ['2026-10-19T22:00:00Z', '2026-10-19T07:05:00',
                                          '2026-10-20T00:00:00Z', '2026-10-20', '2026-10-20T01:00:00Z']
-    assert {row[-1] for row in rows} == {'MW'}
 
 
 def test_markdown_has_summary_and_escapes_original_keys(tmp_path, capsys):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'handoff.md'
-    batch.write_text(HEADER + '2026-10-19,1250,1200,1250,v01,A|B,<test>\n', encoding='utf-8')
+    batch.write_text(
+        HEADER + '2026-10-19,1250,1200,1250,v01,A|B,<test>\n'
+        '2026-10-20,1251,1200,1250,v01,A|B,<next>\n', encoding='utf-8',
+    )
 
     assert review(batch, output, '--format', 'markdown') == 0
     printed = capsys.readouterr().out
-    assert 'Largest miss: none.' in printed
-    assert 'Unit: MW' in printed and 'Endpoints count as covered.' in printed
+    assert 'Largest miss: 1 MW above the upper limit at 2026-10-20 (model v01).' in printed
+    assert 'Endpoints count as covered.' not in printed
     report = output.read_text(encoding='utf-8')
-    assert report.startswith('Original interval coverage: 100.0% (1/1 covered).\n')
-    assert 'Largest miss: none.' in report
-    assert r'A\|B | &lt;test&gt; | 2026-10-19 | Covered | 0 | MW' in report
+    assert report.startswith('Original interval coverage: 50.0% (1/2 covered).\n')
+    assert 'Endpoints count as covered.' in report
+    assert r'Shared input fields are Model Version = v01, Area ID = A\|B.' in report
+    assert r'| Target Hour | Direction | Direction\_2 | Amount outside interval (MW) |' in report
+    assert '| 2026-10-19 | &lt;test&gt; | Covered | 0 |' in report
 
 
-def test_default_columns_and_exact_decimal_distance(tmp_path, capsys):
+@pytest.mark.parametrize(('timestamp', 'review_time'), [
+    ('10/19/2026 4:15 PM', '2026-10-19T16:15:00'),
+    ('2026-10-19T16:15Z', None),
+])
+def test_default_columns_and_exact_decimal_distance(tmp_path, capsys, timestamp, review_time):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'handoff.csv'
     batch.write_text('timestamp,y,lower,upper,model_version,station\n'
-                     '10/19/2026 4:15 PM,1.00000000000000000000000000001,0,1,v01,Station №01\n',
+                     f'{timestamp},1.00000000000000000000000000001,0,1,v01,Station №01\n',
                      encoding='utf-8')
 
     assert main(['review-intervals', '--batch', str(batch), '--unit', 'm', '--output', str(output)]) == 0
@@ -83,9 +93,11 @@ def test_default_columns_and_exact_decimal_distance(tmp_path, capsys):
     with output.open(encoding='utf-8-sig', newline='') as file:
         row = next(csv.DictReader(file))
     assert row['station'] == 'Station №01'
-    assert row['Review time'] == '2026-10-19T16:15:00'
+    assert row['timestamp'] == timestamp
+    assert row.get('Review time') == review_time
     assert row['Direction'] == 'Above upper limit'
-    assert Decimal(row['Amount outside interval']) == Decimal('1e-29')
+    assert Decimal(row['Amount outside interval (m)']) == Decimal('1e-29')
+    assert 'Unit' not in row
 
 
 @pytest.mark.parametrize(('row', 'column', 'fix'), [
