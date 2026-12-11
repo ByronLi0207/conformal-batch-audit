@@ -4,6 +4,8 @@ Use this tool to check a held-out batch before accepting a predictor that uses
 split conformal prediction. It asks whether the predictions missed too often,
 whether the misses bunched together, or both.
 
+[Open the batch demo](https://byronli0207.github.io/conformal-batch-audit/).
+
 ![Two batches of 40 predictions with six misses each. The misses are spread out in one and consecutive in the other.](docs/figures/audit-example.png)
 
 ## Install
