@@ -54,13 +54,19 @@ def _read_details(path: Path, report: dict) -> tuple[list[str], list[tuple[int, 
     return [name.strip().casefold() for name in original], records
 
 
-def _window_times(path: Path, report: dict, names: list[str],
-                  records: list[tuple[int, list[str]]]) -> tuple[str, str]:
+def _window_times(path: Path, report: dict, names: list[str], records: list[tuple[int, list[str]]],
+                  *, time_column: Optional[str] = None) -> tuple[str, str]:
+    if time_column is not None:
+        matches = names.count(time_column)
+        if matches != 1:
+            problem = "missing from" if not matches else "repeated in"
+            raise ValueError(f"{path}: column {time_column!r} is {problem} the detail header; "
+                             "select a unique original column with --time-column")
     if report["strongest_window"] is None:
         return "", ""
     start, end, _ = report["strongest_window"]
     first, last = records[start - 1], records[end - 1]
-    columns = [name for name in _TIME_COLUMNS if name in names]
+    columns = [time_column] if time_column is not None else [name for name in _TIME_COLUMNS if name in names]
     if "strongest_window_endpoints" in report:
         endpoints = report["strongest_window_endpoints"]
         id_column = endpoints["column"].strip().casefold()
@@ -72,9 +78,10 @@ def _window_times(path: Path, report: dict, names: list[str],
             if row[id_index] != endpoints[key]:
                 raise ValueError(f"{path}: line {line}, column {id_column!r}: endpoint disagrees with JSON; "
                                  "use the matching --misses-output CSV")
-        if id_column in columns:
-            columns.remove(id_column)
-        columns.insert(0, id_column)
+        if time_column is None:
+            if id_column in columns:
+                columns.remove(id_column)
+            columns.insert(0, id_column)
     if not columns:
         raise ValueError(f"{path}: column 'timestamp' is missing; rerun the audit with --id-column "
                          "pointing to a column with time zone offsets")
@@ -141,7 +148,12 @@ def _read_json(path: Path) -> tuple[dict, str, bool]:
     return report, target, alert
 
 
-def daily_report(batches: Sequence[Sequence[str]], *, output: Path, markdown: bool, overwrite: bool) -> None:
+def daily_report(batches: Sequence[Sequence[str]], *, output: Path, markdown: bool, overwrite: bool,
+                 time_column: Optional[str] = None) -> None:
+    if time_column is not None:
+        time_column = time_column.strip().casefold()
+        if not time_column:
+            raise ValueError("--time-column needs a nonempty original column name from the detail CSV header")
     inputs = []
     dates: set[date] = set()
     rows = []
@@ -156,7 +168,7 @@ def daily_report(batches: Sequence[Sequence[str]], *, output: Path, markdown: bo
             raise ValueError(f"{json_path}: duplicate batch date {day}; supply one --day per batch date")
         report, target, alert = _read_json(json_path)
         names, records = _read_details(detail_path, report)
-        start, end = _window_times(detail_path, report, names, records)
+        start, end = _window_times(detail_path, report, names, records, time_column=time_column)
         plan = report["plan"]
         size = plan["batch_size"]
         coverage = f"{100 * report['coverage']:.2f}"

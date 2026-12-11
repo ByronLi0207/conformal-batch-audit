@@ -181,3 +181,112 @@ def test_summarize_audits_uses_explicit_endpoint_ids_and_converts_offsets(
         main([*command, "--overwrite-output"])
     assert error.value.code == 2
     assert f"{detail}: line 3, column 'delivery time': endpoint disagrees with JSON" in capsys.readouterr().err
+
+
+@pytest.fixture
+def greenhouse_audit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> tuple[Path, Path]:
+    plan, report, detail = (tmp_path / name for name in ("plan.json", "monday.json", "monday-misses.csv"))
+    assert main(["plan", "--intervals", "--closed", "--coverage", "0.9", "--n-calibration", "19",
+                 "--batch-size", "12", "--windows", "3,4", "--actual-column", "Observed C",
+                 "--lower-column", "P05 C", "--upper-column", "P95 C"]) == 0
+    plan.write_text(capsys.readouterr().out, encoding="utf-8")
+    assert main(["audit", "--plan", str(plan),
+                 "--calibration", str(EXAMPLES / "synthetic-greenhouse-calibration.csv"),
+                 "--batch", str(EXAMPLES / "synthetic-greenhouse-monday.csv"),
+                 "--id-column", "Forecast ID", "--json", "--misses-output", str(detail)]) == 1
+    report.write_text(capsys.readouterr().out, encoding="utf-8")
+    return report, detail
+
+
+def test_summarize_audits_selects_target_time_separately_from_forecast_id(
+    tmp_path: Path, greenhouse_audit: tuple[Path, Path],
+) -> None:
+    report, detail = greenhouse_audit
+    output = tmp_path / "week.csv"
+    assert main(["summarize-audits", "--day", "2026-12-07", str(report), str(detail),
+                 "--time-column", "Target UTC", "--output", str(output)]) == 0
+    with output.open(encoding="utf-8-sig", newline="") as file:
+        row = next(csv.DictReader(file))
+    assert row["Strongest window start (UTC)"] == "2026-12-07T01:30:00Z"
+    assert row["Strongest window end (UTC)"] == "2026-12-07T03:00:00Z"
+    assert row["Audited coverage (%)"] == "58.33"
+
+
+def test_summarize_audits_explicit_time_accepts_bom_crlf_and_non_ascii_header(
+    tmp_path: Path, greenhouse_audit: tuple[Path, Path],
+) -> None:
+    report, detail = greenhouse_audit
+    with detail.open(encoding="utf-8-sig", newline="") as file:
+        header, *records = csv.reader(file)
+    position = header.index("Target UTC")
+    header[position] = "Targ\u00e9t UTC"
+    records[3][position] = "2026-12-06T17:30:00-08:00"
+    with detail.open("w", encoding="utf-8-sig", newline="") as file:
+        csv.writer(file, lineterminator="\r\n").writerows([header, *records])
+
+    output = tmp_path / "week.csv"
+    assert main(["summarize-audits", "--day", "2026-12-07", str(report), str(detail),
+                 "--time-column", " TARG\u00c9T UTC ", "--output", str(output)]) == 0
+    with output.open(encoding="utf-8-sig", newline="") as file:
+        row = next(csv.DictReader(file))
+    assert row["Strongest window start (UTC)"] == "2026-12-07T01:30:00Z"
+    assert row["Strongest window end (UTC)"] == "2026-12-07T03:00:00Z"
+
+
+@pytest.mark.parametrize(("damage", "problem"), [
+    ("missing header", "column 'target utc' is missing from the detail header"),
+    ("ambiguous header", "column 'target utc' is repeated in the detail header"),
+    ("blank time", "line 5, column 'target utc': expected a timestamp with a time zone"),
+    ("local time", "line 5, column 'target utc': expected a timestamp with a time zone"),
+    ("wrong ID", "line 5, column 'forecast id': endpoint disagrees with JSON"),
+])
+def test_summarize_audits_explicit_time_rejects_ambiguous_or_mismatched_details(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], greenhouse_audit: tuple[Path, Path],
+    damage: str, problem: str,
+) -> None:
+    report, detail = greenhouse_audit
+    with detail.open(encoding="utf-8-sig", newline="") as file:
+        header, *records = csv.reader(file)
+    position = header.index("Target UTC")
+    if damage == "missing header":
+        header[position] = "Prediction UTC"
+    elif damage == "ambiguous header":
+        header[header.index("timestamp")] = " TARGET UTC "
+    elif damage == "wrong ID":
+        records[3][header.index("Forecast ID")] = "G03-wrong"
+    else:
+        records[3][position] = "" if damage == "blank time" else "2026-12-07T01:30:00"
+    with detail.open("w", encoding="utf-8", newline="") as file:
+        csv.writer(file).writerows([header, *records])
+    output = tmp_path / "week.csv"
+    output.write_text("previous report\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(["summarize-audits", "--day", "2026-12-07", str(report), str(detail),
+              "--time-column", "Target UTC", "--output", str(output), "--overwrite-output"])
+
+    assert error.value.code == 2
+    assert problem in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "previous report\n"
+
+
+def test_summarize_audits_explicit_time_handles_one_row_without_a_window(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    batch, report, detail, output = (tmp_path / name for name in ("one.csv", "one.json", "misses.csv", "week.csv"))
+    source = (EXAMPLES / "synthetic-greenhouse-monday.csv").read_text(encoding="utf-8").splitlines()
+    batch.write_text("\n".join(source[:2]) + "\n", encoding="utf-8")
+    assert main(["check", "--intervals", "--closed", "--coverage", "0.9",
+                 "--calibration", str(EXAMPLES / "synthetic-greenhouse-calibration.csv"),
+                 "--batch", str(batch), "--actual-column", "Observed C", "--lower-column", "P05 C",
+                 "--upper-column", "P95 C", "--id-column", "Forecast ID", "--json",
+                 "--misses-output", str(detail)]) == 0
+    report.write_text(capsys.readouterr().out, encoding="utf-8")
+
+    assert main(["summarize-audits", "--day", "2026-12-07", str(report), str(detail),
+                 "--time-column", "Target UTC", "--output", str(output)]) == 0
+    with output.open(encoding="utf-8-sig", newline="") as file:
+        row = next(csv.DictReader(file))
+    assert row["Rows"] == "1"
+    assert row["Audited coverage (%)"] == "100.00"
+    assert "Strongest window start (UTC)" not in row

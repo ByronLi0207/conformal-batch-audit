@@ -7,6 +7,7 @@ from decimal import Context, Decimal, DecimalException, MAX_EMAX, MIN_EMIN
 from pathlib import Path
 import re
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .cli import _BatchRecord, _interval_context, _one_line, parse_coverage
 from .issued_intervals import _check_limits, _outside_interval, _read_issued_records, _unit_label
@@ -66,29 +67,39 @@ def _comparison_time(raw_time: str, location: str, uses_offsets: Optional[bool])
     return target
 
 
-def _in_peak(target: datetime, location: str, peak: tuple[int, int, int], utc_offset: Optional[str]) -> bool:
+def _in_peak(target: datetime, location: str, peak: tuple[int, int, int],
+             utc_offset: Optional[str], zone: Optional[ZoneInfo]) -> bool:
     start, end, offset = peak
     if start == end:
         return True
-    if target.tzinfo is not None and utc_offset is None:
-        raise ValueError(f"{location}: target times have offsets; supply --utc-offset for the peak clock")
-    if target.tzinfo is None and utc_offset is not None:
+    if zone is not None:
+        if target.tzinfo is None:
+            raise ValueError(f"{location}: --time-zone needs target times with explicit offsets such as Z or -04:00")
+        try:
+            target = target.astimezone(zone)
+        except OverflowError as error:
+            raise ValueError(f"{location}: target is outside the supported local time range in {zone.key}") from error
+    elif target.tzinfo is not None and utc_offset is None:
+        raise ValueError(f"{location}: target times have offsets; supply --utc-offset or --time-zone for the peak clock")
+    elif target.tzinfo is None and utc_offset is not None:
         raise ValueError(f"{location}: target times are local; drop --utc-offset or add offsets to the times")
     minute = (target.hour * 60 + target.minute + offset) % (24 * 60)
     return start <= minute < end if start < end else minute >= start or minute < end
 
 
-def _peak_description(peak_hours: Optional[str], utc_offset: Optional[str]) -> str:
+def _peak_description(peak_hours: Optional[str], utc_offset: Optional[str], zone: Optional[ZoneInfo]) -> str:
     if peak_hours is None:
         return "Included all target hours."
     start_label, end_label = peak_hours.split("-")
     clock = f"UTC{utc_offset}" if utc_offset is not None else "the input clock"
+    if zone is not None:
+        clock = zone.key
     return f"Included peak hours from {start_label} to {end_label} on {clock}. The end time is excluded."
 
 
 def _read_roster(
     roster: Path, feeder_name: str, time_name: str, uses_offsets: Optional[bool],
-    peak: tuple[int, int, int], utc_offset: Optional[str],
+    peak: tuple[int, int, int], utc_offset: Optional[str], zone: Optional[ZoneInfo],
 ) -> tuple[list[_Target], bool]:
     records = _read_issued_records(roster, (), (feeder_name, time_name))
     columns = [field.strip().casefold() for field in records.header]
@@ -108,11 +119,11 @@ def _read_roster(
             raise ValueError(f"{location}: duplicate expected target for feeder {feeder!r} (first at {seen[key]}); "
                              "keep one roster row per feeder and target time")
         seen[key] = record.location
-        if _in_peak(target, location, peak, utc_offset):
+        if _in_peak(target, location, peak, utc_offset, zone):
             included.append(key)
     if not included:
         raise ValueError(f"{records.rows[0].location}, column {time_name!r}: no expected targets in the selected peak "
-                         "hours; check the roster times, peak range and clock offset")
+                         "hours; check the roster times, peak range and clock setting")
     return included, bool(uses_offsets)
 
 
@@ -212,9 +223,21 @@ def compare_intervals(
     output: Path, markdown: bool, overwrite: bool, id_column: Optional[str] = None,
     old_version: Optional[str] = None, new_version: Optional[str] = None, roster: Optional[Path] = None,
     roster_feeder_column: Optional[str] = None, roster_time_column: Optional[str] = None,
+    time_zone: Optional[str] = None,
 ) -> None:
     unit = _unit_label(unit)
     nominal = float(parse_coverage(coverage)) * 100
+    zone = None
+    if time_zone is not None:
+        if utc_offset is not None:
+            raise ValueError("choose either --time-zone or --utc-offset")
+        if peak_hours is None:
+            raise ValueError("--time-zone needs --peak-hours; supply both options or drop the time zone")
+        try:
+            zone = ZoneInfo(time_zone)
+        except (ValueError, ZoneInfoNotFoundError) as error:
+            raise ValueError(f"--time-zone {time_zone!r}: unknown or unavailable IANA time zone; "
+                             "use a name such as America/Toronto and ensure time zone data are installed") from error
     peak = _peak_settings(peak_hours, utc_offset)
     actual, lower, upper = (column.strip().casefold() for column in numeric_columns)
     feeder_name, model_name, time_name = (column.strip().casefold()
@@ -268,7 +291,7 @@ def compare_intervals(
                              "export only the two versions to compare")
         versions[version] = None
         _check_limits(record, upper)
-        if not _in_peak(target, time_location, peak, utc_offset):
+        if not _in_peak(target, time_location, peak, utc_offset, zone):
             continue
         pair = pairs[feeder, target]
         if version in pair:
@@ -302,7 +325,7 @@ def compare_intervals(
         roster_time = time_name if roster_time_column is None else roster_time_column.strip().casefold()
         if not roster_feeder or not roster_time or roster_feeder == roster_time:
             raise ValueError("select two distinct nonempty roster column names for feeder and target time")
-        expected, uses_offsets = _read_roster(roster, roster_feeder, roster_time, uses_offsets, peak, utc_offset)
+        expected, uses_offsets = _read_roster(roster, roster_feeder, roster_time, uses_offsets, peak, utc_offset, zone)
         ignored_targets = len(pairs.keys() - expected)
         pairs = {key: pairs.get(key, {}) for key in expected}
     if signoff_versions is not None and not pairs:
@@ -363,7 +386,7 @@ def compare_intervals(
         time_basis = "UTC" if uses_offsets else "the input clock"
         settings.extend([f"Old version is {_one_line(old)}. New version is {_one_line(new)}. Interval unit is {unit}. "
                          f"Nominal coverage is {nominal:.12g}%. Endpoints count as covered.",
-                         _peak_description(peak_hours, utc_offset),
+                         _peak_description(peak_hours, utc_offset, zone),
                          f"Forecast keys come from {_one_line(labels[indices[id_name]])}. Target times use {time_basis}."])
         if ignored_rows:
             row_label = "row" if ignored_rows == 1 else "rows"
@@ -399,7 +422,7 @@ def compare_intervals(
     sources = (_one_line(labels[indices[name]]) for name in (feeder_name, model_name, time_name, actual, lower, upper))
     preamble.append("Columns for feeder, model version, target time, actual, lower limit, and upper limit are "
                     + ", ".join(sources) + ".")
-    preamble.append(_peak_description(peak_hours, utc_offset))
+    preamble.append(_peak_description(peak_hours, utc_offset, zone))
     if id_name is not None:
         id_index = indices[id_name]
         time_basis = "UTC" if uses_offsets else "the input clock"

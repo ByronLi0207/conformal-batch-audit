@@ -13,11 +13,12 @@ from .report_io import parse_date, parse_target_time, parse_timestamp, write_rep
 _MODEL_COLUMN = "model_version"
 _MODEL_ALIASES = ("model version", "model")
 _DAY_FIRST_SETTING = "Slash dates with the year last use day/month/year."
+_DECIMAL_COMMA_SETTING = "Input uses semicolon separators and decimal commas."
 
 
 def _read_issued_records(
     batch: Path, numeric_columns: tuple[str, ...], text_columns: tuple[str, ...], *, allow_empty: bool = False,
-    missing_columns_hint: str = "",
+    missing_columns_hint: str = "", decimal_comma_csv: bool = False,
 ) -> _BatchRecords:
     if numeric_columns:
         missing_columns_hint = (" Select custom numeric headers with --actual-column, --lower-column, and "
@@ -27,7 +28,7 @@ def _read_issued_records(
         with batch.open(encoding="utf-8-sig", newline="") as file:
             for _ in _csv_values(batch, file, numeric_columns, records=records,
                                  text_columns=text_columns, missing_columns_hint=missing_columns_hint,
-                                 allow_empty=allow_empty):
+                                 allow_empty=allow_empty, decimal_comma_csv=decimal_comma_csv):
                 pass
     except UnicodeError as error:
         raise ValueError(f"{batch}: cannot read the CSV as UTF-8; export it as UTF-8 CSV") from error
@@ -85,7 +86,7 @@ def _unit_label(unit: str) -> str:
 
 def review_intervals(
     batch: Path, numeric_columns: tuple[str, str, str], time_column: str, model_column: Optional[str], unit: str,
-    *, output: Path, markdown: bool, overwrite: bool, day_first: bool = False,
+    *, output: Path, markdown: bool, overwrite: bool, day_first: bool = False, decimal_comma_csv: bool = False,
 ) -> None:
     unit = _unit_label(unit)
     actual, lower, upper = (column.strip().casefold() for column in numeric_columns)
@@ -95,6 +96,7 @@ def review_intervals(
     records = _read_issued_records(
         batch, (actual, lower, upper), text_columns,
         missing_columns_hint=" Select custom time and version headers with --time-column and --model-column.",
+        decimal_comma_csv=decimal_comma_csv,
     )
 
     names = [field.strip().casefold() for field in records.header]
@@ -144,6 +146,8 @@ def review_intervals(
     )
     columns = [index for index in range(len(names)) if any(record.fields[index].strip() for record in records.rows)]
     settings = [_DAY_FIRST_SETTING] if day_first else []
+    if decimal_comma_csv:
+        settings.append(_DECIMAL_COMMA_SETTING)
     preamble = [*summary, *settings]
     if markdown:
         numeric_indices = {indices[name] for name in (actual, lower, upper)} - {time_index, model_index}
@@ -204,6 +208,7 @@ def summarize_intervals(
     batch: Path, numeric_columns: tuple[str, str, str], group_by: str, id_column: str, unit: str,
     *, output: Path, markdown: bool, overwrite: bool, time_column: Optional[str] = None,
     interval_minutes: Optional[int] = None, day_first: bool = False, by_week: bool = False,
+    decimal_comma_csv: bool = False,
 ) -> None:
     unit = _unit_label(unit)
     if (time_column is None) != (interval_minutes is None):
@@ -227,7 +232,7 @@ def summarize_intervals(
     optional_model = _MODEL_COLUMN in groups[1:]
     required_groups = tuple(name for name in groups if name != _MODEL_COLUMN) if optional_model else groups
     text_columns = (*required_groups, id_name) if time_name is None else (*required_groups, id_name, time_name)
-    records = _read_issued_records(batch, (actual, lower, upper), text_columns)
+    records = _read_issued_records(batch, (actual, lower, upper), text_columns, decimal_comma_csv=decimal_comma_csv)
 
     labels = [field.strip() for field in records.header]
     indices = {label.casefold(): index for index, label in enumerate(labels)}
@@ -353,6 +358,8 @@ def summarize_intervals(
                 f"Columns for actual, lower limit, and upper limit are {actual_label}, {lower_label}, and {upper_label}."]
     if day_first:
         settings.append(_DAY_FIRST_SETTING)
+    if decimal_comma_csv:
+        settings.append(_DECIMAL_COMMA_SETTING)
     if time_index is not None:
         settings.append(f"Sampling interval is {interval_minutes} minutes using {_one_line(labels[time_index])}.")
     preamble.extend(settings)

@@ -33,7 +33,10 @@ _INTERVAL_PRECISION = 1000
 _MISS_COLUMNS = ("row_number", "missed")
 _INTERVAL_MISS_COLUMNS = (*_MISS_COLUMNS, "calibrated_lower", "calibrated_upper")
 _ID_COLUMNS = ("timestamp", "time", "id")
-_CSV_FIELD_PADDING = re.compile(r'(?: *"(?:[^"]|"")*"|( *)[^,\r\n]*)(?:,|\r\n|\r|\n|\Z)')
+_CSV_FIELD_PADDING = {
+    delimiter: re.compile(rf'(?: *"(?:[^"]|"")*"|( *)[^{delimiter}\r\n]*)(?:{delimiter}|\r\n|\r|\n|\Z)')
+    for delimiter in (",", ";")
+}
 _DECIMAL_RATIO = re.compile(r"[+-]?[0-9]+\s*/\s*[0-9]+")
 _HEX_RATIO = re.compile(r"[+-]?0[xX][0-9a-fA-F]+\s*/\s*0[xX][0-9a-fA-F]+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -122,7 +125,7 @@ def parse_alpha(value: str) -> Fraction:
 
 
 def _csv_rows(
-    path: Path, file: TextIO, *, preserve_padding: bool = False,
+    path: Path, file: TextIO, *, preserve_padding: bool = False, delimiter: str = ",",
 ) -> Iterator[tuple[int, list[str], list[str]]]:
     physical_line = ""
     record_lines: list[str] = []
@@ -134,7 +137,7 @@ def _csv_rows(
                 record_lines.append(physical_line)
             yield physical_line
 
-    reader = csv.reader(track_lines(), strict=True, skipinitialspace=True)
+    reader = csv.reader(track_lines(), delimiter=delimiter, strict=True, skipinitialspace=True)
     while True:
         line = reader.line_num + 1
         record_lines.clear()
@@ -150,16 +153,22 @@ def _csv_rows(
             if preserve_padding:
                 # Restore spaces on unquoted fields for output. The reader
                 # also accepts spaces before a quoted field as CSV syntax.
-                padding = _CSV_FIELD_PADDING.finditer("".join(record_lines))
+                padding = _CSV_FIELD_PADDING[delimiter].finditer("".join(record_lines))
                 original = [(match[1] or "") + field for field, match in zip(row, padding)]
             yield line, row, original
 
 
-def _csv_decimal(literal: str, location: str) -> Decimal:
+def _csv_decimal(literal: str, location: str, *, decimal_comma: bool = False) -> Decimal:
     literal = literal.strip()
     if not literal:
         raise ValueError(f"{location}: missing value. To rerun, enter a finite decimal from the source data.")
-    if "," in literal:
+    if decimal_comma:
+        normalized = literal.replace(",", ".")
+        if "." in literal or not _ASCII_DECIMAL.fullmatch(normalized):
+            raise ValueError(f"{location}: invalid decimal-comma value {literal!r}. "
+                             "Use a comma as the decimal point and omit thousands separators.")
+        literal = normalized
+    elif "," in literal:
         if not _GROUPED_DECIMAL.fullmatch(literal):
             raise ValueError(f"{location}: invalid thousands grouping {literal!r}. Use one to three digits "
                              "without a leading zero before the first comma and three digits after each comma. "
@@ -181,8 +190,10 @@ def _csv_values(
     text_columns: tuple[str, ...] = (),
     missing_columns_hint: str = "",
     allow_empty: bool = False,
+    decimal_comma_csv: bool = False,
 ) -> Iterator[tuple[str, tuple[Decimal, ...]]]:
-    rows = _csv_rows(path, file, preserve_padding=records is not None and records.preserve_padding)
+    rows = _csv_rows(path, file, preserve_padding=records is not None and records.preserve_padding,
+                     delimiter=";" if decimal_comma_csv else ",")
     header_line, fields, original = next(rows, (1, [], []))
     header = [field.strip().casefold() for field in fields]
     data_width = len(header)
@@ -214,12 +225,14 @@ def _csv_values(
             column = repr(name) if name else str(len(row) + 1)
             raise ValueError(f"{location}, column {column}: missing field; add a cell for this column")
         if len(row) > len(header):
-            raise ValueError(f"{location}, column {len(header) + 1}: extra field; quote values with commas")
+            separator = "semicolons" if decimal_comma_csv else "commas"
+            raise ValueError(f"{location}, column {len(header) + 1}: extra field; quote values with {separator}")
         for index in range(data_width, len(header)):
             if row[index].strip():
                 raise ValueError(f"{location}, column {index + 1}: data under a blank trailing header. "
                                  "Give this column a name or remove it if it is unnecessary.")
-        values = tuple(_csv_decimal(row[positions[name]], f"{location}, column {name!r}")
+        values = tuple(_csv_decimal(row[positions[name]], f"{location}, column {name!r}",
+                                    decimal_comma=decimal_comma_csv)
                        for name in columns)
         for name in text_columns:
             if not row[positions[name]].strip():
@@ -878,6 +891,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for intervals in (issued, grouped):
         intervals.add_argument("--day-first", action="store_true",
                                help="read slash dates with the year last as day/month/year")
+        intervals.add_argument("--decimal-comma-csv", action="store_true",
+                               help="read semicolon-separated input with ungrouped decimal-comma numbers")
     issued.add_argument("--model-column", action=_StoreOnce,
                         help="model version column (defaults to model_version, Model Version, or Model if present)")
     compare.add_argument("--model-column", default="model_version", action=_StoreOnce,
@@ -911,13 +926,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                          help="nominal coverage of the supplied intervals for the report (default: 0.9)")
     compare.add_argument("--peak-hours", action=_StoreOnce, metavar="HH:MM-HH:MM",
                          help="local clock range with the start included and end excluded")
-    compare.add_argument("--utc-offset", action=_StoreOnce, metavar="+HH:MM",
-                         help="local UTC offset for filtering offset timestamps, such as --utc-offset=-07:00")
+    clock = compare.add_mutually_exclusive_group()
+    clock.add_argument("--utc-offset", action=_StoreOnce, metavar="+HH:MM",
+                       help="local UTC offset for filtering offset timestamps, such as --utc-offset=-07:00")
+    clock.add_argument("--time-zone", action=_StoreOnce, metavar="AREA/CITY",
+                       help="IANA time zone for peak hours across clock changes, such as America/Toronto")
     for intervals in (issued, grouped, compare):
         intervals.add_argument("--unit", required=True, action=_StoreOnce, help="shared unit for actual and limits, such as MW")
     daily = sub.add_parser("summarize-audits", help="write one row per day from existing audit exports")
     daily.add_argument("--day", nargs=3, action="append", required=True, metavar=("DATE", "JSON", "CSV"),
                        help="batch date, audit JSON, and matching misses CSV; repeat for each day")
+    daily.add_argument("--time-column", action=_StoreOnce, metavar="COLUMN",
+                       help="original column in each detail CSV for strongest-window timestamps")
     for handoff in (issued, daily, grouped, compare):
         handoff.add_argument("--output", type=Path, required=True, action=_StoreOnce, metavar="FILE",
                              help="write the report to this file")
@@ -933,7 +953,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             review_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
                              args.time_column, args.model_column, args.unit,
                              output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output,
-                             day_first=args.day_first)
+                             day_first=args.day_first, decimal_comma_csv=args.decimal_comma_csv)
             return 0
         if args.command == "summarize-intervals":
             from .issued_intervals import summarize_intervals
@@ -942,7 +962,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                 args.group_by, args.id_column, args.unit, output=args.output,
                                 markdown=args.format == "markdown", overwrite=args.overwrite_output,
                                 time_column=args.time_column, interval_minutes=args.interval_minutes,
-                                day_first=args.day_first, by_week=args.by_week)
+                                day_first=args.day_first, by_week=args.by_week,
+                                decimal_comma_csv=args.decimal_comma_csv)
             return 0
         if args.command == "compare-intervals":
             from .interval_comparison import compare_intervals
@@ -953,13 +974,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                               output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output,
                               id_column=args.id_column, old_version=args.old_version, new_version=args.new_version,
                               roster=args.roster, roster_feeder_column=args.roster_feeder_column,
-                              roster_time_column=args.roster_time_column)
+                              roster_time_column=args.roster_time_column, time_zone=args.time_zone)
             return 0
         if args.command == "summarize-audits":
             from .daily_report import daily_report
 
             daily_report(args.day, output=args.output, markdown=args.format == "markdown",
-                         overwrite=args.overwrite_output)
+                         overwrite=args.overwrite_output, time_column=args.time_column)
             return 0
         if args.calibration is not None and args.batch is not None:
             if args.calibration == args.batch or args.calibration.samefile(args.batch):

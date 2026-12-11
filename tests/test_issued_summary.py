@@ -20,6 +20,35 @@ def summarize(batch: Path, output: Path, *extra: str,
     ])
 
 
+def test_decimal_comma_workbook_feeds_both_issued_reports(tmp_path, capsys):
+    batch = tmp_path / 'chiller.csv'
+    review = tmp_path / 'review.csv'
+    weekly = tmp_path / 'weekly.csv'
+    batch.write_text(
+        'Operating Date;Feeder ID;Model Version;Reading ID;Actual MW;Low MW;High MW;Target Time\n'
+        '2026-11-02;CH-01;v3;0001;308,25;298,0;310,0;2026-11-02T05:00\n'
+        '2026-11-03;CH-01;v3;0002;314,50;298,0;310,0;2026-11-03T13:00\n',
+        encoding='utf-8',
+    )
+    assert main([
+        'review-intervals', '--batch', str(batch), '--output', str(review), '--unit', 'MW',
+        '--actual-column', 'Actual MW', '--lower-column', 'Low MW', '--upper-column', 'High MW',
+        '--time-column', 'Target Time', '--decimal-comma-csv',
+    ]) == 0
+    assert '4.50 MW above the upper limit' in capsys.readouterr().out
+    with review.open(encoding='utf-8-sig', newline='') as file:
+        covered, miss = csv.DictReader(file)
+    assert covered['Direction'] == 'Covered'
+    assert miss['Actual MW'] == '314,50'
+    assert miss['Amount outside interval (MW)'] == '4.50'
+
+    assert summarize(batch, weekly, '--by-week', '--decimal-comma-csv') == 0
+    with weekly.open(encoding='utf-8-sig', newline='') as file:
+        row, = csv.DictReader(file)
+    assert (row['Week starting'], row['Forecasts covered'], row['Total forecasts']) == ('2026-11-02', '1', '2')
+    assert row['Largest miss record key (Reading ID)'] == '0002'
+
+
 def test_day_first_reads_slash_dates_in_both_issued_reports(tmp_path):
     batch = tmp_path / 'issued.csv'
     review = tmp_path / 'review.csv'
@@ -353,3 +382,69 @@ def test_invalid_group_column_selection(tmp_path, capsys, groups, problem):
     assert error.value.code == 2
     assert problem in capsys.readouterr().err
     assert not output.exists()
+
+
+def test_decimal_comma_single_row_preserves_quoted_fields_and_exact_header(tmp_path, capsys):
+    batch = tmp_path / 'single.csv'
+    output = tmp_path / 'review.csv'
+    batch.write_bytes((
+        '\r\n'
+        'timestamp;y;lower;upper;Model Version;model_version;Model;Forecast ID;Notes;;\r\n'
+        '2026-11-02T05:00Z; 314,5;298;310;draft;released;;  0008;'
+        '"Caf\u00e9; ""night""\r\nshift";;\r\n'
+    ).encode('utf-8-sig'))
+
+    assert main(['review-intervals', '--batch', str(batch), '--output', str(output),
+                 '--unit', 'kW', '--decimal-comma-csv']) == 0
+    printed = capsys.readouterr().out
+    assert '4.5 kW above the upper limit at 2026-11-02T05:00:00Z (model released).' in printed
+    assert 'Model column: model_version.' in printed
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        row, = csv.DictReader(file)
+    assert row['Forecast ID'] == '  0008'
+    assert row['Notes'] == 'Caf\u00e9; "night"\r\nshift'
+    assert row['y'] == ' 314,5'
+    assert row['Amount outside interval (kW)'] == '4.5'
+
+
+@pytest.mark.parametrize(('actual', 'reason'), [
+    ('1.234', "invalid decimal-comma value '1.234'"),
+    ('1\u202f234,50', 'omit thousands separators'),
+    ('', 'missing value'),
+])
+def test_decimal_comma_rejects_unclear_or_empty_numbers(tmp_path, capsys, actual, reason):
+    batch = tmp_path / 'bad.csv'
+    output = tmp_path / 'report.csv'
+    batch.write_bytes((
+        'timestamp;y;lower;upper\r\n'
+        f'2026-11-02T05:00Z;{actual};0;1000\r\n'
+    ).encode('utf-8-sig'))
+    output.write_bytes(b'prior report')
+
+    with pytest.raises(SystemExit) as error:
+        main(['review-intervals', '--batch', str(batch), '--output', str(output),
+              '--unit', 'kW', '--decimal-comma-csv', '--overwrite-output'])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert f"{batch}: line 2, column 'y':" in message
+    assert reason in message
+    assert output.read_bytes() == b'prior report'
+
+
+def test_decimal_comma_conflicting_model_aliases_require_explicit_header(tmp_path, capsys):
+    batch = tmp_path / 'conflict.csv'
+    output = tmp_path / 'report.csv'
+    batch.write_bytes((
+        'timestamp;y;lower;upper;Model;Model Version\r\n'
+        '2026-11-02T05:00Z;312,4;298;310;draft;released\r\n'
+    ).encode('utf-8-sig'))
+    options = ['review-intervals', '--batch', str(batch), '--output', str(output),
+               '--unit', 'kW', '--decimal-comma-csv']
+
+    with pytest.raises(SystemExit) as error:
+        main(options)
+    assert error.value.code == 2
+    assert "columns 5 ('Model'), 6 ('Model Version'): multiple headers match model_version" in capsys.readouterr().err
+    assert not output.exists()
+    assert main([*options, '--model-column', 'Model Version']) == 0
+    assert '2.4 kW above the upper limit at 2026-11-02T05:00:00Z (model released).' in capsys.readouterr().out

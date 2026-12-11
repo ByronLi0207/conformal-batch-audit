@@ -354,6 +354,26 @@ When `model_version` follows the date in `--group-by`, the summary applies the o
 
 Use `--output issued-by-day.csv` without `--format markdown` for Excel. The CSV keeps every group column. The largest miss is negative below the lower limit and positive above the upper limit. The first group in the example has a largest miss of `-3.4` MW. The largest miss fields are blank for a group with full coverage, and both columns are left out if all groups have full coverage. Import keys with leading zeros as text.
 
+### Read a decimal-comma workbook export
+
+Use `--decimal-comma-csv` on `review-intervals` or `summarize-intervals` for UTF-8 exports that use semicolons between columns and decimal commas such as `421,5`, with thousands separators disabled. CSV reports use comma delimiters and a decimal point for calculated values, while the review keeps the original input cells.
+
+The [synthetic chiller export](../examples/synthetic-chiller-export.csv) has two shift forecasts per day for each of two chiller banks.
+
+```sh
+conformal-batch-audit summarize-intervals --batch examples/synthetic-chiller-export.csv \
+  --actual-column 'Actual kW' --lower-column 'P05 kW' --upper-column 'P95 kW' \
+  --group-by 'Operating Date,Chiller Bank,Model Version' --id-column 'Forecast ID' \
+  --by-week --decimal-comma-csv --unit kW --format markdown --output chiller-week.md
+```
+
+```text
+Original interval coverage: 78.6% (22/28 forecasts) across 2 groups.
+Weeks start on Monday, using Operating Date.
+Input uses semicolon separators and decimal commas.
+Wrote chiller-week.md.
+```
+
 ## Find consecutive misses
 
 The example has 672 hourly forecasts for two invented feeders and two versions over seven days. The versions share the same actual load for each feeder and target hour. [Synthetic week](../examples/synthetic-dayahead-week.csv)
@@ -539,6 +559,31 @@ B109,2026-12-06T04:00:00Z,New miss below lower limit,B109-20261205-2000-r3.1,B10
 
 For Markdown with the settings above the table, replace `--output peak-signoff.csv` with `--format markdown --output peak-signoff.md`. If the schedule has different headers, set `--roster-feeder-column` and `--roster-time-column`. Use offset timestamps throughout both files, or local timestamps throughout both files. When a schedule is unavailable, omit `--roster` to review the targets present in the forecast export. Supply a schedule to find targets missing from both versions.
 
+For a week with a clock change, use `--peak-hours` with an IANA clock such as `--time-zone America/Toronto`. Use explicit offsets or `Z` in both files and an installed time zone database. The [synthetic pump forecast export](../examples/synthetic-water-pump-week.csv) and [pump roster](../examples/synthetic-water-pump-roster.csv) contain both occurrences of 01:00 on the day the clocks go back.
+
+```sh
+conformal-batch-audit compare-intervals --batch examples/synthetic-water-pump-week.csv \
+  --roster examples/synthetic-water-pump-roster.csv --old-version pump-v2.4 --new-version pump-v2.5 \
+  --feeder-column 'Pump Station' --time-column 'Target UTC' --model-column 'Model Version' \
+  --actual-column 'Observed Flow' --lower-column 'P05 Flow' --upper-column 'P95 Flow' \
+  --roster-feeder-column 'Station Code' --roster-time-column 'Scheduled UTC' \
+  --id-column 'Forecast Key' --unit L/s --peak-hours 01:00-03:00 \
+  --time-zone America/Toronto --output pump-signoff.csv
+```
+
+```text
+Expected 15 feeder targets. 13 paired, 1 missing one version, 1 missing both versions.
+Follow up on 4 targets (2 with missing forecasts, 2 with new misses).
+Overall paired forecasts show pump-v2.4 13/13 covered (100.00%), mean width 4 L/s and pump-v2.5 11/13 covered (84.62%), mean width 2.4 L/s.
+Feeder PS-014 paired forecasts show pump-v2.4 13/13 covered (100.00%), mean width 4 L/s and pump-v2.5 11/13 covered (84.62%), mean width 2.4 L/s.
+Forecast file is synthetic-water-pump-week.csv.
+Roster file is synthetic-water-pump-roster.csv.
+Old version is pump-v2.4. New version is pump-v2.5. Interval unit is L/s. Nominal coverage is 90%. Endpoints count as covered.
+Included peak hours from 01:00 to 03:00 on America/Toronto. The end time is excluded.
+Forecast keys come from Forecast Key. Target times use UTC.
+Wrote pump-signoff.csv.
+```
+
 ## Summarize daily audits
 
 Create `isne-audit.json` and `isne-misses.csv` with the plan and audit commands below, using the bundled [New England electricity demand inputs](case-isne.md). Give the summary each operating date, JSON report, and matching `--misses-output` file. Use `--id-column` with the timestamp column when you run the audit.
@@ -571,6 +616,26 @@ Target coverage is 90%. Cutoff rank is 153. Window widths are 4, 7 rows.
 ```
 
 Repeat `--day DATE JSON CSV` for more days. The dates supplied set the row order. Window times require `Z` or a UTC offset. The Markdown report links to the detail files relative to the report and puts shared plan settings above the table. Send the detail files with the report to keep its links usable. Use `--output daily.csv` without `--format markdown` to get separate fields for analysis.
+
+When the audit uses a forecast key as `--id-column`, pass `--time-column` to select the exact time header in every detail CSV. The summary checks the forecast keys against the JSON and reads window times from the selected column.
+
+```sh
+conformal-batch-audit plan --intervals --closed --coverage 0.9 --n-calibration 19 \
+  --batch-size 12 --windows 3,4 --actual-column 'Observed C' \
+  --lower-column 'P05 C' --upper-column 'P95 C' > greenhouse-plan.json
+conformal-batch-audit audit --plan greenhouse-plan.json \
+  --calibration examples/synthetic-greenhouse-calibration.csv \
+  --batch examples/synthetic-greenhouse-monday.csv --id-column 'Forecast ID' \
+  --json --misses-output greenhouse-monday-misses.csv > greenhouse-monday.json
+conformal-batch-audit summarize-audits --day 2026-12-07 greenhouse-monday.json greenhouse-monday-misses.csv \
+  --time-column 'Target UTC' --format markdown --output greenhouse-daily.md
+```
+
+```markdown
+| Batch date | Audit decision | Audited coverage | Strongest window (UTC) | Detail file |
+| --- | --- | --- | --- | --- |
+| 2026-12-07 | Alert | 7/12 (58.33%) | 2026-12-07T01:30:00Z to 2026-12-07T03:00:00Z | [greenhouse-monday-misses.csv](greenhouse-monday-misses.csv) |
+```
 
 ## From Python
 
