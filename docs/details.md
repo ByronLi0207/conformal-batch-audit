@@ -98,6 +98,7 @@ Omit `--intervals` in `plan` for score files, or use `check --intervals` for a d
 For headers such as `actual`, `lower_90`, and `upper_90`, add `--actual-column actual --lower-column lower_90 --upper-column upper_90` to `plan --intervals` or `check --intervals`. The plan saves all three names in `interval_columns` when you use any of these options. Pass both `--calibration` and `--batch` to `plan` to save the file fingerprints too. With `audit`, you can omit the column options if the plan saved the names. Any name you supply must agree with the saved name. If the plan has no saved column names, you can select headers on `audit`.
 
 See the [real demand forecast audit](case-isne.md) for a complete example with hourly data.
+Another worked case checks [score files from a river flow forecast](case-potomac.md).
 
 ## Save a plan for score files
 
