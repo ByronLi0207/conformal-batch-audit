@@ -16,6 +16,12 @@ cd conformal-batch-audit
 python -m pip install .
 ```
 
+If you have [uv](https://docs.astral.sh/uv/), you can run the command without a separate install. uv picks a suitable Python.
+
+```sh
+uvx --from git+https://github.com/ByronLi0207/conformal-batch-audit conformal-batch-audit --help
+```
+
 ## Check a batch of scores
 
 Choose one batch and fix its row order, the score rule, and the window widths before looking at the outcomes.
