@@ -77,6 +77,53 @@ def test_markdown_has_summary_and_escapes_original_keys(tmp_path, capsys):
     assert '| 2026-10-19 | &lt;test&gt; | Covered | 0 |' in report
 
 
+def test_excel_padding_columns_do_not_block_handoff(tmp_path):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'handoff.csv'
+    batch.write_bytes(
+        b'\xef\xbb\xbfTarget Hour,Actual MW,Low MW,High MW,Model Version,Area ID,Notes,, \r\n'
+        b'2026-12-09T19:00, "1,286.75","1,225.0","1,260.0",v4,000733,,,\r\n'
+    )
+
+    assert review(batch, output) == 0
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        header, row = csv.reader(file)
+    assert header == ['Target Hour', 'Actual MW', 'Low MW', 'High MW', 'Model Version',
+                      'Area ID', 'Direction', 'Amount outside interval (MW)']
+    assert row[5:] == ['000733', 'Above upper limit', '26.75']
+
+
+def test_populated_unnamed_trailing_column_requires_a_header(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'handoff.csv'
+    batch.write_text(HEADER.rstrip('\n') + ',,\n2026-12-09,1251,1200,1250,v4,000733,,,note\n',
+                     encoding='utf-8')
+
+    with pytest.raises(SystemExit) as error:
+        review(batch, output)
+    assert error.value.code == 2
+    assert f'{batch}: line 2, column 9: data under a blank trailing header' in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(('command', 'extra', 'expected'), [
+    ('review-intervals', [], "'y', 'lower', 'upper', 'timestamp', 'model_version'"),
+    ('summarize-intervals', ['--group-by', 'Target Hour', '--id-column', 'Area ID'], "'y', 'lower', 'upper'"),
+])
+def test_issued_reports_explain_how_to_map_spreadsheet_headers(tmp_path, capsys, command, extra, expected):
+    batch = tmp_path / 'issued.csv'
+    batch.write_text(HEADER + '2026-12-09,1251,1200,1250,v4,000733,\n', encoding='utf-8')
+
+    with pytest.raises(SystemExit) as error:
+        main([command, '--batch', str(batch), '--unit', 'MW', '--output', str(tmp_path / 'handoff.csv'), *extra])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert f'columns {expected}: missing required columns' in message
+    assert '--actual-column, --lower-column, and --upper-column' in message
+    if command == 'review-intervals':
+        assert '--time-column and --model-column' in message
+
+
 @pytest.mark.parametrize(('timestamp', 'review_time'), [
     ('10/19/2026 4:15 PM', '2026-10-19T16:15:00'),
     ('2026-10-19T16:15Z', None),
@@ -102,7 +149,11 @@ def test_default_columns_and_exact_decimal_distance(tmp_path, capsys, timestamp,
 
 @pytest.mark.parametrize(('row', 'column', 'fix'), [
     ('31/10/2026,1200,1200,1250,v01,A,', 'target hour', 'YYYY-MM-DD'),
+    pytest.param('13/12/2026 16:00,1200,1200,1250,v01,A,', 'target hour',
+                 'convert day-first dates to YYYY-MM-DD', id='day_first_review_timestamp'),
     ('2026-10-19,"12,50",1200,1250,v01,A,', 'actual mw', 'thousands grouping'),
+    pytest.param('2026-10-19,,1200,1250,v01,A,', 'actual mw', 'enter a finite decimal from the source data',
+                 id='missing_actual'),
     ('2026-10-19,1200,1300,1250,v01,A,', 'high mw', 'lower limit'),
     ('2026-10-19,1200,1200,1250,,A,', 'model version', 'enter'),
 ])

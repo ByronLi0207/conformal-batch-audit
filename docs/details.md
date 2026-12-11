@@ -6,11 +6,13 @@ Pass `--help` to a subcommand to print its usage and options.
 
 ## Input format
 
-- Use two distinct UTF-8 CSV files and keep the batch in prediction order.
+- Export comma-separated UTF-8 CSV. A byte order mark (BOM) from Excel is accepted. For `check` and `audit`, use two distinct files and keep the batch in prediction order.
 - Use a `score` column with finite values. A larger score means a worse fit.
 - For intervals, the default headers are `y`, `lower`, and `upper`. Select different headers on `plan --intervals` or `check --intervals` with `--actual-column`, `--lower-column`, and `--upper-column`. Each selected name applies to both CSVs. `audit` uses any headers saved in the plan.
-- Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed.
+- Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed. Multiple blank headers at the end are ignored when their cells are empty.
 - Use `.` as the decimal point and quote numbers with thousands commas, such as `"1,250.5"`. Convert decimal commas before export.
+- For issued interval reports, fill missing measurements from the source before running. A blank required value stops the report.
+- Reports read a slash date with the year last as month/day/year. Before export, convert day-first dates to `YYYY-MM-DD` and day-first timestamps to ISO, for example `09/12/2026 19:00` to `2026-12-09T19:00`.
 
 ## Check score files
 
@@ -274,7 +276,7 @@ Wrote issued-review.csv.
 
 The CSV keeps every row and each nonempty original column in order. It adds `Direction` and `Amount outside interval (MW)`, using the unit you supply in the amount header. It adds `Review time` if any timestamp needs normalization. The amount is the distance from the limit crossed, or zero for a covered row. The example's largest miss is `1,275.5 - 1,250 = 25.5 MW`. Ties for the largest miss use the first input row.
 
-With no column options, the expected headers are `y`, `lower`, `upper`, `timestamp`, and `model_version`. Column matching ignores case and surrounding spaces. The actual and both limits must share the stated unit. Use a dot for decimals and quote values with thousands commas. Use an ISO time with an offset for UTC output, or use a date such as `2026-10-19`, `2026/10/19`, or `10/19/2026`. A time without a zone keeps its local clock value.
+With no column options, the expected headers are `y`, `lower`, `upper`, `timestamp`, and `model_version`. Use the column options above and `--model-column` for custom headers. Quote names with spaces, such as `--model-column 'Forecast Version'`. The actual and both limits must share the stated unit. See the [CSV input rules](#input-format) for numbers and date order. Use an ISO time with an offset for UTC output. A time without a zone keeps its local clock value.
 
 CSV is UTF-8 with a byte order mark for Excel. Import keys with leading zeros as text. For sharing, use `--format markdown --output issued-review.md` in place of `--output issued-review.csv`. The Markdown report shows the source keys, directions, and amounts, with shared input fields above the table. Use `--overwrite-output` to replace a report.
 
@@ -307,7 +309,7 @@ Shared group keys are feeder\_id = F07, model\_version = da-v2.4.
 | 2026-09-09 | 14/24 (58.33%) | 6 | 4 | 3.4 below | F07-20260909-0600 |
 | 2026-09-11 | 17/24 (70.83%) | 1 | 6 | 7.8 above | F07-20260911-1900 |
 
-Put the operating date column first in `--group-by`. Use `YYYY-MM-DD`, `YYYY/MM/DD`, or `M/D/YYYY` for that column. Dates are written as `YYYY-MM-DD`. The other group keys and record keys keep their original values. Groups follow first appearance. If the largest misses tie, the first input row supplies the record key.
+Put the operating date column first in `--group-by`. That column accepts `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY` and is written as `YYYY-MM-DD`. The other group keys and record keys keep their original values. Groups follow first appearance. If the largest misses tie, the first input row supplies the record key.
 
 Use `--output issued-by-day.csv` without `--format markdown` for Excel. The CSV keeps every group column. The largest miss is negative below the lower limit and positive above the upper limit. The first group in the example has a largest miss of `-3.4` MW. The largest miss fields are blank for a group with full coverage, and both columns are left out if all groups have full coverage. Import keys with leading zeros as text.
 
@@ -371,7 +373,7 @@ Wrote weekly-comparison.md.
 | F12 | da-v2.4 | 35 | 33/35 (94.29%) | 3.71 |
 | F12 | da-v2.5 | 35 | 35/35 (100.00%) | 4.72 |
 
-Use `--feeder-column`, `--model-column`, and `--time-column` to select headers. The defaults are `feeder_id`, `model_version`, and `timestamp`. Remove leading and trailing spaces from feeder IDs and version values before comparing. Give each feeder, target time, and version one row. The actual load must agree within each pair. The report counts excluded forecasts when a matching version is missing. Use `--coverage` to label other nominal levels.
+Use `--feeder-column`, `--model-column`, and `--time-column` to select headers. The defaults are `feeder_id`, `model_version`, and `timestamp`. Follow the [date rules](#input-format) when preparing target times. Remove leading and trailing spaces from feeder IDs and version values before comparing. Give each feeder, target time, and version one row. The actual load must agree within each pair. The report counts excluded forecasts when a matching version is missing. Use `--coverage` to label other nominal levels.
 
 Omit both peak options to include all hours. For timestamps with offsets, pass the local fixed offset with the peak range. For local timestamps, pass just the range. The start is included and the end is excluded, so the example includes the five whole hours from 16:00 through 20:00. A range such as `22:00-02:00` wraps past midnight. Supply a consistent offset for the review dates or use an export with local target times for the peak filter. Use `--output weekly-comparison.csv` without `--format markdown` for Excel.
 

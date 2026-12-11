@@ -169,6 +169,8 @@ def test_pair_details_require_keys_and_omit_missing_version_column_for_complete_
     (['F07,v1,2026-09-11T23:00Z,12,8,10,', 'F07,v2,2026-09-11T23:00,12,8,14,'],
      3, 'target hour', 'use one convention'),
     (['F07,v1,9/11/2026,12,8,10,'], 2, 'target hour', 'include a clock time'),
+    pytest.param(['F07,v1,13/12/2026 16:00,12,8,10,'], 2, 'target hour',
+                 'convert day-first dates to YYYY-MM-DD', id='day_first_target_time'),
     (['F07,v1,2026-09-11T23:00Z,12,8,10,'], 2, 'model version', 'include both versions'),
     (['F07,v1,2026-09-11T23:00Z,12,8,10,', 'F07,v2,2026-09-11T22:00Z,12,8,14,'],
      2, 'target hour', 'check that both versions share target times'),

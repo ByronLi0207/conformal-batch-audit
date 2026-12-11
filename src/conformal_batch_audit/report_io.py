@@ -11,7 +11,8 @@ from typing import Iterable, Sequence
 from urllib.parse import quote
 
 
-_DATE_HELP = "use YYYY-MM-DD, YYYY/MM/DD, or M/D/YYYY"
+_DATE_HELP = "use YYYY-MM-DD, YYYY/MM/DD, or month-first M/D/YYYY"
+_DAY_FIRST_HELP = "convert day-first dates to YYYY-MM-DD"
 
 
 def parse_date(value: str) -> date:
@@ -20,7 +21,7 @@ def parse_date(value: str) -> date:
             return datetime.strptime(value.strip(), pattern).date()
         except ValueError:
             continue
-    raise ValueError(f"invalid date {value!r}; {_DATE_HELP}")
+    raise ValueError(f"invalid date {value!r}; {_DATE_HELP}; {_DAY_FIRST_HELP}")
 
 
 def parse_timestamp(value: str) -> str:
@@ -44,7 +45,7 @@ def parse_timestamp(value: str) -> str:
         return timestamp.isoformat()
     except (ValueError, OverflowError) as error:
         raise ValueError(f"invalid timestamp {value!r}; use an ISO timestamp such as 2026-10-19T22:00Z "
-                         f"or a date with an optional time ({_DATE_HELP})") from error
+                         f"or a date with an optional time ({_DATE_HELP}); {_DAY_FIRST_HELP}") from error
 
 
 def parse_target_time(value: str) -> datetime:
@@ -55,7 +56,7 @@ def parse_target_time(value: str) -> datetime:
     except ValueError:
         pass
     raise ValueError(f"invalid target time {value.strip()!r}; include a clock time such as "
-                     f"2026-10-19T22:00Z or 10/19/2026 3:00 PM")
+                     f"2026-10-19T22:00Z or 10/19/2026 3:00 PM; {_DAY_FIRST_HELP}")
 
 
 def _markdown_text(value: object) -> str:

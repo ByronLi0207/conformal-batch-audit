@@ -258,6 +258,8 @@ def test_invalid_run_time_names_file_line_column_and_fix(tmp_path, capsys, time,
 
 @pytest.mark.parametrize(('row', 'column', 'fix'), [
     ('31/09/2026,0007,v2,0001,35,33,40,', 'operating date', 'YYYY-MM-DD'),
+    pytest.param('13/12/2026,0007,v2,0001,35,33,40,', 'operating date',
+                 'convert day-first dates to YYYY-MM-DD', id='day_first_operating_date'),
     ('2026-09-09,,v2,0001,35,33,40,', 'feeder id', 'enter a value'),
     ('2026-09-09,0007,v2,,35,33,40,', 'reading id', 'enter a value'),
     ('2026-09-09,0007,v2,0001,"1,25",33,40,', 'actual mw', 'thousands grouping'),

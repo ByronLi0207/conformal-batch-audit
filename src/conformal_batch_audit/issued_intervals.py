@@ -12,12 +12,17 @@ from .report_io import parse_date, parse_target_time, parse_timestamp, write_rep
 
 def _read_issued_records(
     batch: Path, numeric_columns: tuple[str, ...], text_columns: tuple[str, ...], *, allow_empty: bool = False,
+    missing_columns_hint: str = "",
 ) -> _BatchRecords:
+    if numeric_columns:
+        missing_columns_hint = (" Select custom numeric headers with --actual-column, --lower-column, and "
+                                "--upper-column. Quote names with spaces." + missing_columns_hint)
     records = _BatchRecords(None, True)
     try:
         with batch.open(encoding="utf-8-sig", newline="") as file:
             for _ in _csv_values(batch, file, numeric_columns, records=records,
-                                 text_columns=text_columns, allow_empty=allow_empty):
+                                 text_columns=text_columns, missing_columns_hint=missing_columns_hint,
+                                 allow_empty=allow_empty):
                 pass
     except UnicodeError as error:
         raise ValueError(f"{batch}: cannot read the CSV as UTF-8; export it as UTF-8 CSV") from error
@@ -58,7 +63,10 @@ def review_intervals(
     unit = _unit_label(unit)
     actual, lower, upper = (column.strip().casefold() for column in numeric_columns)
     time_name, model_name = time_column.strip().casefold(), model_column.strip().casefold()
-    records = _read_issued_records(batch, (actual, lower, upper), (time_name, model_name))
+    records = _read_issued_records(
+        batch, (actual, lower, upper), (time_name, model_name),
+        missing_columns_hint=" Select custom time and version headers with --time-column and --model-column.",
+    )
 
     names = [field.strip().casefold() for field in records.header]
     time_index, model_index = names.index(time_name), names.index(model_name)

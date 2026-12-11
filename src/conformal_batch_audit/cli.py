@@ -154,7 +154,7 @@ def _csv_rows(
 def _csv_decimal(literal: str, location: str) -> Decimal:
     literal = literal.strip()
     if not literal:
-        raise ValueError(f"{location}: missing value; enter a finite decimal")
+        raise ValueError(f"{location}: missing value. To rerun, enter a finite decimal from the source data.")
     if "," in literal:
         if not _GROUPED_DECIMAL.fullmatch(literal):
             raise ValueError(f"{location}: invalid thousands grouping {literal!r}. Use one to three digits "
@@ -181,8 +181,14 @@ def _csv_values(
     rows = _csv_rows(path, file, preserve_padding=records is not None and records.preserve_padding)
     header_line, fields, original = next(rows, (1, [], []))
     header = [field.strip().casefold() for field in fields]
+    data_width = len(header)
+    while data_width and not header[data_width - 1]:
+        data_width -= 1
+    # A single unnamed column was already allowed and may contain data.
+    if len(header) - data_width < 2:
+        data_width = len(header)
     positions: dict[str, int] = {}
-    for index, name in enumerate(header):
+    for index, name in enumerate(header[:data_width]):
         if name in positions:
             raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header in "
                              f"columns {positions[name] + 1} and {index + 1}; rename or remove one column")
@@ -194,7 +200,7 @@ def _csv_values(
         raise ValueError(f"{path}: line {header_line}, {label} {names}: missing required {label}. "
                          f"Rename or add the missing {label} in the CSV header.{missing_columns_hint}")
     if records is not None:
-        records.set_header(path, header_line, original, header)
+        records.set_header(path, header_line, original[:data_width], header[:data_width])
 
     line = header_line
     for line, row, original in rows:
@@ -205,13 +211,17 @@ def _csv_values(
             raise ValueError(f"{location}, column {column}: missing field; add a cell for this column")
         if len(row) > len(header):
             raise ValueError(f"{location}, column {len(header) + 1}: extra field; quote values with commas")
+        for index in range(data_width, len(header)):
+            if row[index].strip():
+                raise ValueError(f"{location}, column {index + 1}: data under a blank trailing header. "
+                                 "Give this column a name or remove it if it is unnecessary.")
         values = tuple(_csv_decimal(row[positions[name]], f"{location}, column {name!r}")
                        for name in columns)
         for name in text_columns:
             if not row[positions[name]].strip():
                 raise ValueError(f"{location}, column {name!r}: missing value; enter a value for this row")
         if records is not None:
-            records.add_row(location, original, values)
+            records.add_row(location, original[:data_width], values)
         yield location, values
     if line == header_line and not allow_empty:
         raise ValueError(f"{path}: line {header_line}: expected at least one data row below the header")
