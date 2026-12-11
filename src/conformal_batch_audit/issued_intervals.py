@@ -168,13 +168,13 @@ def summarize_intervals(
     headings = ["Hours covered"] if markdown else ["Hours covered", "Total hours", "Coverage (%)"]
     headings.extend(("Below lower limit", "Above upper limit"))
     rows = []
-    covered_hours = 0
+    covered_forecasts = 0
     for key, hours in grouped.items():
         total = len(hours)
         below = sum(direction == "Below lower limit" for direction, _, _ in hours)
         above = sum(direction == "Above upper limit" for direction, _, _ in hours)
         covered = total - below - above
-        covered_hours += covered
+        covered_forecasts += covered
         coverage = f"{covered / total:.2%}"
         coverage_fields = [f"{covered}/{total} ({coverage})"] if markdown else [covered, total, coverage[:-1]]
         direction, largest, record_key = max(hours, key=lambda hour: hour[1])
@@ -184,16 +184,17 @@ def summarize_intervals(
             miss_fields = [f"{largest} {side}" if markdown else largest, record_key]
         rows.append([*(key[index] for index in included), *coverage_fields, below, above, *miss_fields])
 
-    total_hours = len(records.rows)
-    if covered_hours < total_hours:
+    total_forecasts = len(records.rows)
+    if covered_forecasts < total_forecasts:
         headings.extend((f"Largest miss ({unit})", f"Largest miss record key ({labels[id_index]})"))
     else:
         rows = [row[:-2] for row in rows]
 
     group_count = len(grouped)
     group_label = "group" if group_count == 1 else "groups"
-    summary = (f"Original interval coverage: {covered_hours / total_hours:.1%} ({covered_hours}/{total_hours} hours) "
-               f"across {group_count} {group_label}.")
+    forecast_label = "forecast" if total_forecasts == 1 else "forecasts"
+    summary = (f"Original interval coverage: {covered_forecasts / total_forecasts:.1%} "
+               f"({covered_forecasts}/{total_forecasts} {forecast_label}) across {group_count} {group_label}.")
     actual_label, lower_label, upper_label = (_one_line(labels[indices[name]]) for name in (actual, lower, upper))
     preamble = [summary, f"Source file is {_one_line(batch.name)}. Endpoints count as covered.",
                 f"Columns for actual, lower limit, and upper limit are {actual_label}, {lower_label}, and {upper_label}."]

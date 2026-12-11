@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Optional, Sequence
 
-from .cli import _append_headers, _csv_rows, parse_coverage
+from .cli import _INTERVAL_MISS_COLUMNS, _MISS_COLUMNS, _append_headers, _csv_rows, parse_coverage
 from .report_io import parse_date, parse_timestamp, write_report
 
 
@@ -23,15 +23,18 @@ _TIME_COLUMNS = ("target_hour_utc", "timestamp", "time")
 
 def _read_details(path: Path, report: dict) -> tuple[list[str], list[tuple[int, list[str]]]]:
     plan = report["plan"]
-    appended = ["row_number", "missed"]
+    layouts: tuple[tuple[str, ...], ...] = (_MISS_COLUMNS,)
     if plan.get("input_format") == "intervals":
-        appended.extend(("calibrated_lower", "calibrated_upper", "actual_y"))
+        layouts = (_INTERVAL_MISS_COLUMNS, (*_INTERVAL_MISS_COLUMNS, "actual_y"))
     expected_misses = set(report["miss_positions"])
     with path.open(encoding="utf-8-sig", newline="") as file:
         rows = _csv_rows(path, file, preserve_padding=True)
         header_line, _, header = next(rows, (1, [], []))
-        original = header[:-len(appended)]
-        if not original or header != _append_headers(original, appended):
+        for appended in layouts:
+            original = header[:-len(appended)]
+            if original and header == _append_headers(original, appended):
+                break
+        else:
             raise ValueError(f"{path}: line {header_line}, column 'row_number': missing audit detail columns; "
                              "use the matching --misses-output CSV")
         number_column, missed_column = header[len(original):len(original) + 2]

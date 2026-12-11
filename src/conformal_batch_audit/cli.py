@@ -26,6 +26,8 @@ _ASCII_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[
 _GROUPED_DECIMAL = re.compile(r"[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?")
 _INTERVAL_COLUMNS = ("y", "lower", "upper")
 _INTERVAL_PRECISION = 1000
+_MISS_COLUMNS = ("row_number", "missed")
+_INTERVAL_MISS_COLUMNS = (*_MISS_COLUMNS, "calibrated_lower", "calibrated_upper")
 _ID_COLUMNS = ("timestamp", "time", "id")
 _CSV_FIELD_PADDING = re.compile(r'(?: *"(?:[^"]|"")*"|( *)[^,\r\n]*)(?:,|\r\n|\r|\n|\Z)')
 _DECIMAL_RATIO = re.compile(r"[+-]?[0-9]+\s*/\s*[0-9]+")
@@ -606,9 +608,14 @@ def _write_misses(
         with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", newline="", delete=False) as file:
             temporary = Path(file.name)
             writer = csv.writer(file)
-            appended = ["row_number", "missed"]
+            appended: tuple[str, ...] = _MISS_COLUMNS
+            include_actual = False
             if intervals:
-                appended.extend(("calibrated_lower", "calibrated_upper", "actual_y"))
+                appended = _INTERVAL_MISS_COLUMNS
+                y_index = next(index for index, name in enumerate(records.header) if name.strip().casefold() == "y")
+                include_actual = any(record.fields[y_index] != str(record.values[0]) for record in records.rows)
+                if include_actual:
+                    appended = (*appended, "actual_y")
             writer.writerow(_append_headers(records.header, appended))
             for index, record in enumerate(records.rows, 1):
                 row = [*record.fields, index, "true" if index in misses else "false"]
@@ -617,8 +624,9 @@ def _write_misses(
                     row.extend((
                         _calibrated_value(context, lower, cutoff.copy_negate(), record.location, "lower"),
                         _calibrated_value(context, upper, cutoff, record.location, "upper"),
-                        y,
                     ))
+                    if include_actual:
+                        row.append(y)
                 writer.writerow(row)
         if overwrite:
             try:

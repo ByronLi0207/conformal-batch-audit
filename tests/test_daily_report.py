@@ -80,9 +80,18 @@ def test_summarize_audits_csv(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert second["Windows (rows)"] == "4, 7"
 
 
+@pytest.mark.parametrize("legacy_detail", [False, True], ids=["compact", "legacy"])
 def test_summarize_audits_markdown_links_to_detail(tmp_path: Path, capsys: pytest.CaptureFixture[str],
-                                                    day_files: tuple[Path, Path, Path, Path]) -> None:
+                                                    day_files: tuple[Path, Path, Path, Path], legacy_detail: bool) -> None:
     report, detail, covered_report, covered_detail = day_files
+    if legacy_detail:
+        with detail.open(encoding="utf-8", newline="") as file:
+            header, *records = csv.reader(file)
+        y_index = header.index("y")
+        with detail.open("w", encoding="utf-8", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow([*header, "actual_y"])
+            writer.writerows([*row, row[y_index]] for row in records)
     share = tmp_path / "share"
     share.mkdir()
     output = share / "daily.md"

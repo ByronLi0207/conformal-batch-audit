@@ -90,9 +90,12 @@ def test_randomized_export_uses_same_misses_as_json_at_cutoff(
     report = json.loads(capsys.readouterr().out)
     assert report == original_report
     with output.open(encoding="utf-8", newline="") as file:
-        records = list(csv.DictReader(file))
+        reader = csv.DictReader(file)
+        records = list(reader)
+        assert reader.fieldnames == ["y", "lower", "upper", "id", "row_number", "missed",
+                                     "calibrated_lower", "calibrated_upper"]
     assert [int(row["row_number"]) for row in records if row["missed"] == "true"] == report["miss_positions"] == [12]
-    assert [(Fraction(row["calibrated_upper"]), Fraction(row["actual_y"])) for row in records] == [(10, 10)] * 12
+    assert [(Fraction(row["calibrated_upper"]), Fraction(row["y"])) for row in records] == [(10, 10)] * 12
 
 
 @pytest.mark.parametrize("tie_flags", [(), ("--closed",)], ids=["randomized", "closed"])

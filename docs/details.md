@@ -161,8 +161,9 @@ shasum -a 256 audit-plan.json > audit-plan.sha256
 Use the recorded digest when you run the audit.
 
 ```sh
+read -r plan_sha256 plan_filename < audit-plan.sha256
 conformal-batch-audit audit --plan audit-plan.json \
-  --plan-sha256 "$(cut -d ' ' -f 1 audit-plan.sha256)" \
+  --plan-sha256 "$plan_sha256" \
   --calibration examples/calibration.csv --batch examples/clustered.csv --details
 ```
 
@@ -218,15 +219,15 @@ When there is a strongest window, `strongest_window` gives its first and last ro
 
 ## Locate missed predictions
 
-Pass `--misses-output FILE` to `check` or `audit` to write one CSV row per prediction. The UTF-8 CSV keeps the original columns and adds `row_number` (one-based prediction order) and `missed` (`true` or `false`). Interval batches also add `calibrated_lower`, `calibrated_upper`, and `actual_y`. If a new name is already in use, the added column gets a suffix such as `_2`.
+Pass `--misses-output FILE` to `check` or `audit` to write one CSV row per prediction. The UTF-8 CSV keeps the original columns and adds `row_number` (one-based prediction order) and `missed` (`true` or `false`). Interval batches also add `calibrated_lower` and `calibrated_upper`. If any original `y` value differs from its parsed decimal text, the CSV also adds `actual_y` with the parsed values. If a new name is already in use, the added column gets a suffix such as `_2`.
 
 Choose a new output path. To replace an existing report and keep its file mode, pass `--overwrite-misses-output` with `--misses-output`.
 
 A calibrated lower bound above the calibrated upper bound represents an empty interval and a miss. For example, a cutoff of `-50` shrinks `[49, 51]` to the empty interval with bounds `99` and `1`. Keep the bounds in their exported order.
 
 ```csv
-id,y,lower,upper,row_number,missed,calibrated_lower,calibrated_upper,actual_y
-b1,50,49,51,1,true,99.0,1.0,50
+id,y,lower,upper,row_number,missed,calibrated_lower,calibrated_upper
+b1,50,49,51,1,true,99.0,1.0
 ```
 
 The text report shows endpoints from the first unique match among `timestamp`, `time`, and `id`, in that order. Use `--id-column` to select a column with a value on every row. Column matching ignores case and surrounding spaces. With randomized ties, a value at a calibrated endpoint can be marked missed.
@@ -283,9 +284,11 @@ conformal-batch-audit summarize-intervals --batch examples/synthetic-dayahead-tw
 ```
 
 ```text
-Original interval coverage: 64.6% (31/48 hours) across 2 groups.
+Original interval coverage: 64.6% (31/48 forecasts) across 2 groups.
 Wrote issued-by-day.md.
 ```
+
+Original interval coverage: 64.6% (31/48 forecasts) across 2 groups.
 
 Source file is synthetic-dayahead-two-days.csv. Endpoints count as covered.
 
@@ -300,7 +303,7 @@ Shared group keys are feeder\_id = F07, model\_version = da-v2.4.
 
 Put the operating date column first in `--group-by`. Use `YYYY-MM-DD`, `YYYY/MM/DD`, or `M/D/YYYY` for that column. Dates are written as `YYYY-MM-DD`. The other group keys and record keys keep their original values. Groups follow first appearance. If the largest misses tie, the first input row supplies the record key.
 
-Use `--output issued-by-day.csv` without `--format markdown` for Excel. The CSV keeps every group column and puts the unit in the largest miss header. The largest miss fields are blank for a group with full coverage, and both columns are left out if all groups have full coverage. Import keys with leading zeros as text.
+Use `--output issued-by-day.csv` without `--format markdown` for Excel. The CSV keeps every group column and puts the unit in the largest miss header. The largest miss value in the CSV is a magnitude. The largest miss fields are blank for a group with full coverage, and both columns are left out if all groups have full coverage. Import keys with leading zeros as text.
 
 ## Summarize daily audits
 
@@ -323,13 +326,15 @@ Summarized 1 day of audited coverage (1 alert).
 Wrote daily.md.
 ```
 
+```markdown
 Coverage uses the audited cutoff for each batch.
 
 Target coverage is 90%. Cutoff rank is 153. Window widths are 4, 7 rows.
 
 | Batch date | Audit decision | Audited coverage | Strongest window (UTC) | Detail file |
 | --- | --- | --- | --- | --- |
-| 2024-01-16 | Alert | 17/24 (70.83%) | 2024-01-16T06:00:00Z to 2024-01-16T09:00:00Z | isne-misses.csv |
+| 2024-01-16 | Alert | 17/24 (70.83%) | 2024-01-16T06:00:00Z to 2024-01-16T09:00:00Z | [isne-misses.csv](isne-misses.csv) |
+```
 
 Repeat `--day DATE JSON CSV` for more days. The dates supplied set the row order. Window times require `Z` or a UTC offset. The Markdown report links to the detail files relative to the report and puts shared plan settings above the table. Send the detail files with the report to keep its links usable. Use `--output daily.csv` without `--format markdown` to get separate fields for analysis.
 

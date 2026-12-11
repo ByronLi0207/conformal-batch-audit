@@ -35,7 +35,7 @@ def test_csv_counts_by_operating_day_feeder_and_model(tmp_path, capsys):
 
     assert summarize(batch, output) == 0
     printed = capsys.readouterr().out.splitlines()
-    assert printed[0] == 'Original interval coverage: 50.0% (3/6 hours) across 4 groups.'
+    assert printed[0] == 'Original interval coverage: 50.0% (3/6 forecasts) across 4 groups.'
     assert Path(printed[1].removeprefix('Wrote ').removesuffix('.')) == output
     assert output.read_bytes().startswith(b'\xef\xbb\xbf')
     with output.open(encoding='utf-8-sig', newline='') as file:
@@ -68,6 +68,7 @@ def test_markdown_keeps_shared_keys_and_settings_above_table(tmp_path):
 
     assert summarize(batch, output, '--format', 'markdown') == 0
     preamble, table = output.read_text(encoding='utf-8').split('\n| ', 1)
+    assert preamble.splitlines()[0] == 'Original interval coverage: 33.3% (1/3 forecasts) across 3 groups.'
     assert 'Source file is issued.csv. Endpoints count as covered.' in preamble
     assert 'Actual MW' in preamble and 'Low MW' in preamble and 'High MW' in preamble
     assert r'Feeder ID = F\|07' in preamble and r'Model Version = v\_2' in preamble
@@ -78,12 +79,13 @@ def test_markdown_keeps_shared_keys_and_settings_above_table(tmp_path):
     assert '| 2026-09-11 | 1/1 (100.00%) | 0 | 0 |  |  |' in table
 
 
-def test_csv_omits_both_empty_worst_miss_columns(tmp_path):
+def test_csv_omits_both_empty_worst_miss_columns(tmp_path, capsys):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'daily.csv'
     batch.write_text(HEADER + '2026-09-09,0007,v2,0001,40,33,40,\n', encoding='utf-8')
 
     assert summarize(batch, output, groups='Operating Date') == 0
+    assert capsys.readouterr().out.splitlines()[0] == 'Original interval coverage: 100.0% (1/1 forecast) across 1 group.'
     with output.open(encoding='utf-8-sig', newline='') as file:
         header, row = csv.reader(file)
     assert header == ['Operating Date', 'Hours covered', 'Total hours', 'Coverage (%)',
