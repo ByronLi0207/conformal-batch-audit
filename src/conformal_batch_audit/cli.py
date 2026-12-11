@@ -176,6 +176,7 @@ def _csv_values(
     records: Optional[_BatchRecords] = None,
     text_columns: tuple[str, ...] = (),
     missing_columns_hint: str = "",
+    allow_empty: bool = False,
 ) -> Iterator[tuple[str, tuple[Decimal, ...]]]:
     rows = _csv_rows(path, file, preserve_padding=records is not None and records.preserve_padding)
     header_line, fields, original = next(rows, (1, [], []))
@@ -212,7 +213,7 @@ def _csv_values(
         if records is not None:
             records.add_row(location, original, values)
         yield location, values
-    if line == header_line:
+    if line == header_line and not allow_empty:
         raise ValueError(f"{path}: line {header_line}: expected at least one data row below the header")
 
 
@@ -841,7 +842,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     compare.add_argument("--feeder-column", default="feeder_id", action=_StoreOnce,
                          help="feeder key column (default: feeder_id)")
     compare.add_argument("--id-column", action=_StoreOnce, metavar="COLUMN",
-                         help="write per-target details with original forecast keys instead of the comparison summary")
+                         help="write original forecast keys in the detail or sign-off report")
+    compare.add_argument("--old-version", action=_StoreOnce, metavar="NAME",
+                         help="old model version for sign-off (requires --new-version and --id-column)")
+    compare.add_argument("--new-version", action=_StoreOnce, metavar="NAME",
+                         help="new model version for sign-off (requires --old-version and --id-column)")
+    compare.add_argument("--roster", type=Path, action=_StoreOnce, metavar="CSV",
+                         help="expected feeder and target times for sign-off, including targets with no forecasts")
+    compare.add_argument("--roster-feeder-column", action=_StoreOnce, metavar="COLUMN",
+                         help="roster feeder column (defaults to --feeder-column)")
+    compare.add_argument("--roster-time-column", action=_StoreOnce, metavar="COLUMN",
+                         help="roster target time column (defaults to --time-column)")
     compare.add_argument("--coverage", default="0.9", action=_StoreOnce,
                          help="nominal coverage of the supplied intervals for the report (default: 0.9)")
     compare.add_argument("--peak-hours", action=_StoreOnce, metavar="HH:MM-HH:MM",
@@ -884,7 +895,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                               args.feeder_column, args.model_column, args.time_column, args.unit,
                               coverage=args.coverage, peak_hours=args.peak_hours, utc_offset=args.utc_offset,
                               output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output,
-                              id_column=args.id_column)
+                              id_column=args.id_column, old_version=args.old_version, new_version=args.new_version,
+                              roster=args.roster, roster_feeder_column=args.roster_feeder_column,
+                              roster_time_column=args.roster_time_column)
             return 0
         if args.command == "summarize-audits":
             from .daily_report import daily_report

@@ -425,6 +425,50 @@ Wrote weekly-handoff.md.
 
 In the B071 r3.1 row, the longest run is `6 h above`, from `B071-20261204-2100-r3.1` to `B071-20261205-0200-r3.1`. Grouping by `trade_date` instead gives two runs of `3 h above`. Use the start and end keys from the weekly row in the handoff.
 
+## Reconcile peak forecasts before sign-off
+
+Use a schedule from dispatch with one row per expected feeder and target time. This counts targets missing both forecasts. The [synthetic roster](../examples/synthetic-signoff-roster.csv) adds two half-hour targets for feeder B109 to the hourly peak schedule for the [synthetic sign-off week](../examples/synthetic-signoff-week.csv). Both files use invented data and feeder IDs.
+
+```sh
+conformal-batch-audit compare-intervals --batch examples/synthetic-signoff-week.csv \
+  --roster examples/synthetic-signoff-roster.csv --old-version r3.1 --new-version r3.2 \
+  --time-column target_utc --actual-column meter_mw --lower-column p05_mw --upper-column p95_mw \
+  --id-column forecast_id --unit MW --coverage 0.9 \
+  --peak-hours 16:00-21:00 --utc-offset=-08:00 --output peak-signoff.csv
+```
+
+The command prints the counts, coverage and mean interval widths, settings, and output path.
+
+```text
+Expected 72 feeder targets. 66 paired, 4 missing one version, 2 missing both versions.
+Follow up on 8 targets (6 with missing forecasts, 2 with new misses).
+Overall paired forecasts show r3.1 57/66 covered (86.36%), mean width 3.6115152 MW and r3.2 62/66 covered (93.94%), mean width 3.6869697 MW.
+Feeder B071 paired forecasts show r3.1 26/31 covered (83.87%), mean width 3.6041935 MW and r3.2 29/31 covered (93.55%), mean width 3.7016129 MW.
+Feeder B109 paired forecasts show r3.1 31/35 covered (88.57%), mean width 3.618 MW and r3.2 33/35 covered (94.29%), mean width 3.674 MW.
+Forecast file is synthetic-signoff-week.csv.
+Roster file is synthetic-signoff-roster.csv.
+Old version is r3.1. New version is r3.2. Interval unit is MW. Nominal coverage is 90%. Endpoints count as covered.
+Included peak hours from 16:00 to 21:00 on UTC-08:00. The end time is excluded.
+Forecast keys come from forecast_id. Target times use UTC.
+Wrote peak-signoff.csv.
+```
+
+Coverage and width use the same paired targets in both versions. The peak includes the start and excludes the end on the specified local clock. Forecasts outside the selected roster stay out of the sign-off counts.
+
+The CSV keeps the original forecast keys. It lists missing forecasts and targets covered by the old version that fall outside the new interval. Missing forecasts come first. New misses are ordered by distance outside the interval, largest first. In Excel, import keys with leading zeros as text. If there is nothing to follow up on, the CSV contains only the header.
+
+These four rows show both types of missing forecasts and the two new misses.
+
+```csv
+Feeder ID,Target time,Result,Old forecast key,New forecast key,Actual (MW),Breached limit (MW),Amount outside (MW)
+B109,2026-12-05T01:30:00Z,Missing both forecasts,,,,,
+B071,2026-12-05T00:00:00Z,Missing new forecast,B071-20261204-1600-r3.1,,30.61,,
+B071,2026-12-04T03:00:00Z,New miss above upper limit,B071-20261203-1900-r3.1,B071-20261203-1900-r3.2,31.79,31.05,0.74
+B109,2026-12-06T04:00:00Z,New miss below lower limit,B109-20261205-2000-r3.1,B109-20261205-2000-r3.2,42.03,42.46,0.43
+```
+
+For Markdown with the settings above the table, replace `--output peak-signoff.csv` with `--format markdown --output peak-signoff.md`. If the schedule has different headers, set `--roster-feeder-column` and `--roster-time-column`. Use offset timestamps throughout both files, or local timestamps throughout both files. When a schedule is unavailable, omit `--roster` to review the targets present in the forecast export. Supply a schedule to find targets missing from both versions.
+
 ## Summarize daily audits
 
 Create `isne-audit.json` and `isne-misses.csv` with the plan and audit commands below, using the bundled [New England electricity demand inputs](case-isne.md). Give the summary each operating date, JSON report, and matching `--misses-output` file. Use `--id-column` with the timestamp column when you run the audit.

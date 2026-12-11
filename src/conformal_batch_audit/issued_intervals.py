@@ -10,11 +10,14 @@ from .cli import _BatchRecord, _BatchRecords, _append_headers, _csv_values, _int
 from .report_io import parse_date, parse_target_time, parse_timestamp, write_report
 
 
-def _read_issued_records(batch: Path, numeric_columns: tuple[str, ...], text_columns: tuple[str, ...]) -> _BatchRecords:
+def _read_issued_records(
+    batch: Path, numeric_columns: tuple[str, ...], text_columns: tuple[str, ...], *, allow_empty: bool = False,
+) -> _BatchRecords:
     records = _BatchRecords(None, True)
     try:
         with batch.open(encoding="utf-8-sig", newline="") as file:
-            for _ in _csv_values(batch, file, numeric_columns, records=records, text_columns=text_columns):
+            for _ in _csv_values(batch, file, numeric_columns, records=records,
+                                 text_columns=text_columns, allow_empty=allow_empty):
                 pass
     except UnicodeError as error:
         raise ValueError(f"{batch}: cannot read the CSV as UTF-8; export it as UTF-8 CSV") from error

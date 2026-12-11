@@ -1,6 +1,7 @@
 import csv
 from decimal import Decimal
 from pathlib import Path
+import re
 
 import pytest
 
@@ -209,6 +210,178 @@ def test_invalid_peak_options(tmp_path, capsys, suffix, options, message):
                      f'F07,v1,2026-09-11T23:00{suffix},12,8,10,\n'
                      f'F07,v2,2026-09-11T23:00{suffix},12,8,14,\n', encoding='utf-8')
 
+    with pytest.raises(SystemExit) as error:
+        compare(batch, output, *options)
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+    assert not output.exists()
+
+
+SIGNOFF_HEADER = HEADER.rstrip('\n') + ', Forecast ID \n'
+SIGNOFF_OPTIONS = ('--old-version', 'old', '--new-version', 'new', '--id-column', 'Forecast ID')
+SIGNOFF_PEAK = ('--peak-hours', '16:00-21:00', '--utc-offset=-08:00')
+
+
+def test_signoff_joins_the_roster_and_sorts_only_dispatch_rows(tmp_path, capsys):
+    batch, roster, output = (tmp_path / name for name in ('week.csv', 'roster.csv', 'dispatch.csv'))
+    batch.write_text(
+        '\n' + SIGNOFF_HEADER +
+        '0007,new,2026-09-12T00:00Z,1250,1243,1248,,café-001\n'
+        '0007,old,2026-09-11T16:00-08:00,"1,250",1246,1250,,000001\n'
+        '\n'
+        '0007,old,2026/09/12 00:30Z,100,98,101,,000002\n'
+        '0007,new,2026-09-12T00:30Z,100,104,106,,N2\n'
+        '0007,old,2026-09-12T01:00Z,100,101,103,,O3\n'
+        '0007,new,2026-09-12T01:00Z,100,99,100,,N3\n'
+        '0012,old,2026-09-12T01:30Z,30,31,34,,O4\n'
+        '0012,new,2026-09-12T01:30Z,30,31,34,,N4\n'
+        '0012,old,2026-09-12T02:00Z,20,19,20,,O5\n'
+        '0012,new,2026-09-12T02:00Z,20,20,24,,N5\n'
+        '0012,trial,2026-09-12T02:00Z,20,20,24,,X5\n'
+        '0012,old,2026-09-12T02:30Z,10,9,10,,O6\n'
+        '0012,new,2026-09-12T02:30Z,10,12,14,,N6\n'
+        '0007,old,2026-09-12T03:00Z,12,11,13,, O7 \n'
+        '0007,new,2026-09-12T03:30Z,13,12,14,,N8\n'
+        '0007,new,2026-09-12T04:30Z,13,12,14,,Unscheduled\n'
+        '0007,new,2026-09-12T05:00Z,13,12,14,,EndOfPeak\n', encoding='utf-8-sig',
+    )
+    roster.write_text(
+        '\n Circuit , Scheduled at \n'
+        '0099,9/12/2026 04:30+00:00\n'
+        '0007,9/11/2026 16:00-08:00\n'
+        '0007,2026-09-12T00:30Z\n'
+        '0007,2026-09-12T01:00Z\n'
+        '\n'
+        '0012,2026-09-12T01:30Z\n'
+        '0012,2026-09-12T02:00Z\n'
+        '0012,2026-09-12T02:30Z\n'
+        '0007,2026-09-12T03:00Z\n'
+        '0007,2026-09-12T03:30Z\n'
+        '0007,2026-09-12T04:00Z\n'
+        '0007,2026-09-12T05:00Z\n', encoding='utf-8-sig',
+    )
+
+    assert compare(batch, output, *SIGNOFF_OPTIONS, *SIGNOFF_PEAK, '--roster', str(roster),
+                   '--roster-feeder-column', ' CIRCUIT ', '--roster-time-column', 'scheduled AT') == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[:2] == [
+        'Expected 10 feeder targets. 6 paired, 2 missing one version, 2 missing both versions.',
+        'Follow up on 7 targets (4 with missing forecasts, 3 with new misses).',
+    ]
+    # Sum the six widths by hand. Old covers rows 1, 2, 5 and 6; new covers rows 3 and 5.
+    assert 'old 4/6 covered (66.67%)' in printed[2]
+    assert 'new 2/6 covered (33.33%)' in printed[2]
+    assert [float(width) for width in re.findall(r'mean width ([\d.]+) MW', printed[2])] == pytest.approx([14/6, 17/6])
+    assert 'Feeder 0007 paired forecasts show old 2/3 covered' in printed[3]
+    assert 'Feeder 0012 paired forecasts show old 2/3 covered' in printed[4]
+    assert printed[5] == 'Feeder 0099 has no pairs for coverage or mean width.'
+    assert 'Skipped 1 forecast row for other versions.' in printed
+    assert 'Skipped 1 forecast target outside the selected roster.' in printed
+    assert Path(printed[-1].removeprefix('Wrote ').removesuffix('.')) == output
+    assert output.read_bytes().startswith(b'\xef\xbb\xbf')
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        header, *rows = csv.reader(file)
+    assert header == ['Feeder ID', 'Target time', 'Result', 'Old forecast key', 'New forecast key',
+                      'Actual (MW)', 'Breached limit (MW)', 'Amount outside (MW)']
+    assert rows == [
+        ['0007', '2026-09-12T04:00:00Z', 'Missing both forecasts', '', '', '', '', ''],
+        ['0099', '2026-09-12T04:30:00Z', 'Missing both forecasts', '', '', '', '', ''],
+        ['0007', '2026-09-12T03:00:00Z', 'Missing new forecast', ' O7 ', '', '12', '', ''],
+        ['0007', '2026-09-12T03:30:00Z', 'Missing old forecast', '', 'N8', '13', '', ''],
+        ['0007', '2026-09-12T00:30:00Z', 'New miss below lower limit', '000002', 'N2', '100', '104', '4'],
+        ['0007', '2026-09-12T00:00:00Z', 'New miss above upper limit', '000001', 'café-001', '1250', '1248', '2'],
+        ['0012', '2026-09-12T02:30:00Z', 'New miss below lower limit', 'O6', 'N6', '10', '12', '2'],
+    ]
+
+
+def test_signoff_without_roster_reports_only_observed_targets_in_markdown(tmp_path):
+    batch, output = tmp_path / 'week.csv', tmp_path / 'dispatch.md'
+    batch.write_text(SIGNOFF_HEADER + 'F|07,new,9/11/2026 11:00 PM,12,8,14,,N1\n'
+                     'F|07,new,2026-09-12T01:00,12,8,14,,Outside\n', encoding='utf-8')
+    assert compare(batch, output, *SIGNOFF_OPTIONS, '--peak-hours', '22:00-01:00',
+                   '--coverage', '0.8', '--format', 'markdown') == 0
+    text = output.read_text(encoding='utf-8')
+    assert text.startswith('Observed 1 feeder target. 0 paired, 1 missing one version. '
+                           'Targets missing both versions require a roster.')
+    assert 'Overall has no pairs for coverage or mean width.' in text
+    assert 'Forecast file is week.csv.' in text
+    assert 'Old version is old. New version is new. Interval unit is MW. Nominal coverage is 80%.' in text
+    assert 'Included peak hours from 22:00 to 01:00 on the input clock. The end time is excluded.' in text
+    assert '| Feeder ID | Target time | Result | New forecast key | Actual (MW) |' in text
+    assert r'| F\|07 | 2026-09-11T23:00:00 | Missing old forecast | N1 | 12 |' in text
+
+
+def test_signoff_can_dispatch_a_complete_outage_and_leaves_roster_intact(tmp_path, capsys):
+    batch, roster, output = (tmp_path / name for name in ('week.csv', 'roster.csv', 'dispatch.csv'))
+    batch.write_text(SIGNOFF_HEADER, encoding='utf-8-sig')
+    roster.write_text('Feeder ID,Target Hour\n0007,2026-09-12T04:00Z\n', encoding='utf-8-sig')
+    original = roster.read_bytes()
+    options = (*SIGNOFF_OPTIONS, *SIGNOFF_PEAK, '--roster', str(roster))
+    with pytest.raises(SystemExit) as error:
+        compare(batch, roster, *options, '--overwrite-output')
+    assert error.value.code == 2
+    assert 'output matches an input file' in capsys.readouterr().err
+    assert roster.read_bytes() == original
+
+    assert compare(batch, output, *options) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert '0 paired, 0 missing one version, 1 missing both versions.' in printed[0]
+    assert 'Overall has no pairs for coverage or mean width.' in printed
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        assert list(csv.reader(file)) == [
+            ['Feeder ID', 'Target time', 'Result'],
+            ['0007', '2026-09-12T04:00:00Z', 'Missing both forecasts'],
+        ]
+
+
+def test_signoff_with_no_exceptions_exports_a_header_only_csv(tmp_path, capsys):
+    batch, output = tmp_path / 'week.csv', tmp_path / 'dispatch.csv'
+    batch.write_text(SIGNOFF_HEADER + 'F07,old,2026-09-11T16:00,12,8,12,,O1\n'
+                     'F07,new,2026-09-11T16:00,12,12,14,,N1\n', encoding='utf-8')
+    assert compare(batch, output, *SIGNOFF_OPTIONS) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[1] == 'Follow up on 0 targets (0 with missing forecasts, 0 with new misses).'
+    assert 'old 1/1 covered (100.00%), mean width 4 MW and new 1/1 covered (100.00%), mean width 2 MW' in printed[2]
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        assert list(csv.reader(file)) == [['Feeder ID', 'Target time', 'Result']]
+
+
+@pytest.mark.parametrize(('roster_text', 'line', 'column', 'fix'), [
+    ('Feeder ID,Target Hour\nF07,2026-09-12T00:00Z\nF07,2026-09-11T16:00-08:00\n',
+     3, 'target hour', 'keep one roster row per feeder and target time'),
+    ('Feeder ID,Target Hour\nF07,2026-09-12T00:00\n', 2, 'target hour', 'use one convention for every row'),
+    ('Feeder ID,Target Hour\nF07,2026-09-12\n', 2, 'target hour', 'include a clock time'),
+    ('Feeder ID,Target Hour\nF07,2026-09-12T05:00Z\n', 2, 'target hour', 'check the roster times'),
+    ('Feeder ID,Start\nF07,2026-09-12T00:00Z\n', 1, 'target hour', 'Rename or add'),
+    ('Feeder ID,Target Hour\n,F07\n', 2, 'feeder id', 'enter a value'),
+])
+def test_signoff_roster_errors_name_the_source_and_leave_the_output_intact(tmp_path, capsys,
+                                                                        roster_text, line, column, fix):
+    batch, roster, output = (tmp_path / name for name in ('week.csv', 'roster.csv', 'dispatch.csv'))
+    batch.write_text(SIGNOFF_HEADER + 'F07,old,2026-09-12T00:00Z,12,8,12,,O1\n', encoding='utf-8')
+    roster.write_text(roster_text, encoding='utf-8-sig')
+    output.write_text('Prior report\n', encoding='utf-8')
+
+    with pytest.raises(SystemExit) as error:
+        compare(batch, output, *SIGNOFF_OPTIONS, *SIGNOFF_PEAK, '--roster', str(roster), '--overwrite-output')
+    assert error.value.code == 2
+    result = capsys.readouterr()
+    assert not result.out
+    assert f'{roster}: line {line}, column {column!r}' in result.err
+    assert fix in result.err
+    assert output.read_text(encoding='utf-8') == 'Prior report\n'
+
+
+@pytest.mark.parametrize(('options', 'message'), [
+    (('--old-version', 'old'), 'supply both version names'),
+    (('--old-version', 'old', '--new-version', 'new'), 'original forecast key column'),
+    (('--old-version', 'old', '--new-version', 'old', '--id-column', 'Forecast ID'), 'distinct version names'),
+    (('--roster-time-column', 'time'), 'need --roster'),
+    (SIGNOFF_OPTIONS + ('--peak-hours', '17:00-20:00'), 'no targets for the selected versions and hours'),
+])
+def test_signoff_option_errors_are_actionable(tmp_path, capsys, options, message):
+    batch, output = tmp_path / 'week.csv', tmp_path / 'dispatch.csv'
+    batch.write_text(SIGNOFF_HEADER + 'F07,old,2026-09-11T16:00,12,8,12,,O1\n', encoding='utf-8')
     with pytest.raises(SystemExit) as error:
         compare(batch, output, *options)
     assert error.value.code == 2
