@@ -149,23 +149,45 @@ def _read_json(path: Path) -> tuple[dict, str, bool]:
 
 
 def daily_report(batches: Sequence[Sequence[str]], *, output: Path, markdown: bool, overwrite: bool,
-                 time_column: Optional[str] = None) -> None:
+                 time_column: Optional[str] = None, labeled: bool = False) -> None:
     if time_column is not None:
         time_column = time_column.strip().casefold()
         if not time_column:
             raise ValueError("--time-column needs a nonempty original column name from the detail CSV header")
     inputs = []
-    dates: set[date] = set()
+    seen: set[tuple[date, str]] = set()
+    batch_files: set[tuple[date, int, int]] = set()
     rows = []
     alerts = 0
-    for date_text, json_file, detail_file in batches:
+    date_option = "--batch" if labeled else "--day"
+    for batch in batches:
+        if labeled:
+            date_text, label, json_file, detail_file = batch
+            label = label.strip()
+            if not label:
+                raise ValueError("--batch needs a nonempty label")
+        else:
+            date_text, json_file, detail_file = batch
+            label = ""
         json_path, detail_path = Path(json_file), Path(detail_file)
         try:
             day = parse_date(date_text)
         except ValueError as error:
-            raise ValueError(f"{json_path}: --day {date_text!r}: {error}") from error
-        if day in dates:
+            raise ValueError(f"{json_path}: {date_option} {date_text!r}: {error}") from error
+        key = day, label.casefold()
+        if key in seen:
+            if labeled:
+                raise ValueError(f"{json_path}: duplicate batch label {label!r} for {day}; "
+                                 "supply a unique label per batch date")
             raise ValueError(f"{json_path}: duplicate batch date {day}; supply one --day per batch date")
+        if labeled:
+            for source in (json_path, detail_path):
+                info = source.stat()
+                file_key = day, info.st_dev, info.st_ino
+                if file_key in batch_files:
+                    raise ValueError(f"{source}: audit file already used for {day}; "
+                                     "supply a separate JSON and detail CSV for each batch")
+                batch_files.add(file_key)
         report, target, alert = _read_json(json_path)
         names, records = _read_details(detail_path, report)
         start, end = _window_times(detail_path, report, names, records, time_column=time_column)
@@ -175,17 +197,20 @@ def daily_report(batches: Sequence[Sequence[str]], *, output: Path, markdown: bo
         detail = os.path.relpath(detail_path, output.parent)
         settings = (target, plan["rank"], ", ".join(map(str, plan["windows"])))
         decision = "Alert" if alert else "No alert"
+        row_start = (day.isoformat(), label) if labeled else (day.isoformat(),)
         if markdown:
             covered = f"{size - report['miss_count']}/{size} ({coverage}%)"
             window = f"{start} to {end}" if start else ""
-            rows.append((day.isoformat(), decision, covered, window, Path(detail).as_posix(), *settings))
+            rows.append((*row_start, decision, covered, window, Path(detail).as_posix(), *settings))
         else:
-            rows.append((day.isoformat(), size, coverage, start, end, detail, *settings, decision))
+            rows.append((*row_start, size, coverage, start, end, detail, *settings, decision))
         inputs.extend((json_path, detail_path))
-        dates.add(day)
+        seen.add(key)
         alerts += int(alert)
 
     columns = (*_MARKDOWN_COLUMNS, *_PLAN_NOTES) if markdown else (*_CSV_COLUMNS, *_PLAN_NOTES, "Audit decision")
+    if labeled:
+        columns = (columns[0], "Batch label", *columns[1:])
     included = []
     notes = []
     for index, (name, values) in enumerate(zip(columns, zip(*rows))):
@@ -204,7 +229,8 @@ def daily_report(batches: Sequence[Sequence[str]], *, output: Path, markdown: bo
     write_report(output, headers, ([row[index] for index in included] for row in rows), inputs,
                  markdown=markdown, overwrite=overwrite, preamble=preamble, link_columns=links)
 
-    day_label = "day" if len(rows) == 1 else "days"
+    singular, plural = ("batch", "batches") if labeled else ("day", "days")
+    item_label = singular if len(rows) == 1 else plural
     alert_label = "alert" if alerts == 1 else "alerts"
-    print(f"Summarized {len(rows)} {day_label} of audited coverage ({alerts} {alert_label}).")
+    print(f"Summarized {len(rows)} {item_label} of audited coverage ({alerts} {alert_label}).")
     print(f"Wrote {output}.")

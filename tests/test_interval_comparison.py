@@ -296,6 +296,83 @@ def test_signoff_joins_the_roster_and_sorts_only_dispatch_rows(tmp_path, capsys)
     ]
 
 
+def test_signoff_day_first_matches_slash_and_iso_targets(tmp_path, capsys):
+    batch, roster, output = (tmp_path / name for name in ('week.csv', 'roster.csv', 'dispatch.md'))
+    batch.write_text(
+        SIGNOFF_HEADER + 'H07,old,03/11/2026 18:00,70,62,75,,O1\n'
+        'H07,new,03/11/2026 18:00,70,64,68,,N1\n'
+        'H07,old,05/11/2026 18:00,72,65,77,,O2\n'
+        'H07,new,05/11/2026 18:00,72,68,75,,N2\n', encoding='utf-8',
+    )
+    roster.write_text(
+        'Feeder ID,Target Hour\nH07,2026-11-03T18:00\nH07,05/11/2026 18:00\n', encoding='utf-8',
+    )
+
+    assert compare(batch, output, *SIGNOFF_OPTIONS, '--roster', str(roster),
+                   '--day-first', '--format', 'markdown') == 0
+    printed = capsys.readouterr().out
+    assert 'Expected 2 feeder targets. 2 paired, 0 missing one version, 0 missing both versions.' in printed
+    assert 'old 2/2 covered (100.00%), mean width 12.5 MW and new 1/2 covered (50.00%)' in printed
+    report = output.read_text(encoding='utf-8')
+    setting = 'Slash dates with the year last use day/month/year.'
+    assert setting in printed
+    assert setting in report
+    assert '| H07 | 2026-11-03T18:00:00 | New miss above upper limit | O1 | N1 | 70 | 68 | 2 |' in report
+
+
+def test_day_first_signoff_keeps_exact_headers_and_utc_leap_day_key(tmp_path, capsys):
+    batch, roster, output = (tmp_path / name for name in ('week.csv', 'roster.csv', 'dispatch.csv'))
+    batch.write_text(
+        SIGNOFF_HEADER.rstrip('\n') + ',timestamp\r\n'
+        'H07,old,29/02/2024 23:30-01:00,"1,250",1236,1250,,000017,2024-02-29T00:30Z\r\n'
+        'H07,new,2024-03-01T00:30Z,1250,1238,1248,,café-018,2024-02-29T00:30Z\r\n',
+        encoding='utf-8-sig',
+    )
+    roster.write_text(
+        'Feeder ID,Scheduled Slot,timestamp\r\nH07,01/03/2024 01:30+01:00,2024-03-01T01:30Z\r\n',
+        encoding='utf-8-sig',
+    )
+
+    assert compare(batch, output, *SIGNOFF_OPTIONS, '--day-first', '--roster', str(roster),
+                   '--roster-time-column', 'Scheduled Slot') == 0
+    printed = capsys.readouterr().out
+    assert 'Expected 1 feeder target. 1 paired, 0 missing one version, 0 missing both versions.' in printed
+    assert 'old 1/1 covered (100.00%), mean width 14 MW and new 0/1 covered (0.00%), mean width 10 MW.' in printed
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        _, *rows = csv.reader(file)
+    assert rows == [['H07', '2024-03-01T00:30:00Z', 'New miss above upper limit', '000017', 'café-018',
+                     '1250', '1248', '2']]
+
+
+@pytest.mark.parametrize(('source', 'target', 'actual', 'column', 'reason'), [
+    pytest.param('week.csv', '31/11/2026 18:00', '70', 'target hour',
+                 'invalid target time', id='invalid-forecast-date'),
+    pytest.param('roster.csv', '29/02/2026 18:00', '70', 'target hour',
+                 'invalid target time', id='invalid-roster-leap-day'),
+    pytest.param('roster.csv', '', '70', 'target hour', 'enter a value', id='blank-roster-date'),
+    pytest.param('week.csv', '03/11/2026 18:00', '"12,5"', 'actual mw',
+                 'invalid thousands grouping', id='decimal-comma-with-day-first'),
+])
+def test_day_first_signoff_rejects_invalid_input_without_replacing_report(
+    tmp_path, capsys, source, target, actual, column, reason,
+):
+    batch, roster, output = (tmp_path / name for name in ('week.csv', 'roster.csv', 'dispatch.csv'))
+    batch_target = target if source == 'week.csv' else '03/11/2026 18:00'
+    roster_target = target if source == 'roster.csv' else '2026-11-03T18:00'
+    batch.write_text(SIGNOFF_HEADER + f'H07,old,{batch_target},{actual},62,75,,O1\n', encoding='utf-8')
+    roster.write_text(f'Feeder ID,Target Hour\nH07,{roster_target}\n', encoding='utf-8')
+    output.write_text('Prior report\n', encoding='utf-8')
+
+    with pytest.raises(SystemExit) as error:
+        compare(batch, output, *SIGNOFF_OPTIONS, '--day-first', '--roster', str(roster), '--overwrite-output')
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert f"{tmp_path / source}: line 2, column {column!r}" in captured.err
+    assert reason in captured.err
+    assert output.read_text(encoding='utf-8') == 'Prior report\n'
+
+
 def test_signoff_without_roster_reports_only_observed_targets_in_markdown(tmp_path):
     batch, output = tmp_path / 'week.csv', tmp_path / 'dispatch.md'
     batch.write_text(SIGNOFF_HEADER + 'F|07,new,9/11/2026 11:00 PM,12,8,14,,N1\n'

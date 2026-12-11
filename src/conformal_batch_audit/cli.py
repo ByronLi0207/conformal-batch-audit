@@ -888,13 +888,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for intervals in (issued, compare):
         intervals.add_argument("--time-column", default="timestamp", action=_StoreOnce,
                                help="target date or time column (default: timestamp)")
-    for intervals in (issued, grouped):
+    for intervals in (issued, grouped, compare):
         intervals.add_argument("--day-first", action="store_true",
                                help="read slash dates with the year last as day/month/year")
+    for intervals in (issued, grouped):
         intervals.add_argument("--decimal-comma-csv", action="store_true",
                                help="read semicolon-separated input with ungrouped decimal-comma numbers")
     issued.add_argument("--model-column", action=_StoreOnce,
                         help="model version column (defaults to model_version, Model Version, or Model if present)")
+    issued.add_argument("--misses-only", action="store_true",
+                        help="export only missed rows while reporting coverage over the full input")
     compare.add_argument("--model-column", default="model_version", action=_StoreOnce,
                          help="model version column (default: model_version)")
     grouped.add_argument("--group-by", required=True, action=_StoreOnce, metavar="COLUMNS",
@@ -933,9 +936,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                        help="IANA time zone for peak hours across clock changes, such as America/Toronto")
     for intervals in (issued, grouped, compare):
         intervals.add_argument("--unit", required=True, action=_StoreOnce, help="shared unit for actual and limits, such as MW")
-    daily = sub.add_parser("summarize-audits", help="write one row per day from existing audit exports")
-    daily.add_argument("--day", nargs=3, action="append", required=True, metavar=("DATE", "JSON", "CSV"),
-                       help="batch date, audit JSON, and matching misses CSV; repeat for each day")
+    daily = sub.add_parser("summarize-audits", help="write one row per batch from existing audit exports")
+    daily_input = daily.add_mutually_exclusive_group(required=True)
+    daily_input.add_argument("--day", nargs=3, action="append", metavar=("DATE", "JSON", "CSV"),
+                             help="batch date, audit JSON, and matching misses CSV; repeat for each day")
+    daily_input.add_argument("--batch", nargs=4, action="append", metavar=("DATE", "LABEL", "JSON", "CSV"),
+                             help="labeled batch with audit JSON and matching misses CSV; repeat for each batch")
     daily.add_argument("--time-column", action=_StoreOnce, metavar="COLUMN",
                        help="original column in each detail CSV for strongest-window timestamps")
     for handoff in (issued, daily, grouped, compare):
@@ -953,7 +959,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             review_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
                              args.time_column, args.model_column, args.unit,
                              output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output,
-                             day_first=args.day_first, decimal_comma_csv=args.decimal_comma_csv)
+                             day_first=args.day_first, decimal_comma_csv=args.decimal_comma_csv,
+                             misses_only=args.misses_only)
             return 0
         if args.command == "summarize-intervals":
             from .issued_intervals import summarize_intervals
@@ -974,13 +981,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                               output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output,
                               id_column=args.id_column, old_version=args.old_version, new_version=args.new_version,
                               roster=args.roster, roster_feeder_column=args.roster_feeder_column,
-                              roster_time_column=args.roster_time_column, time_zone=args.time_zone)
+                              roster_time_column=args.roster_time_column, time_zone=args.time_zone,
+                              day_first=args.day_first)
             return 0
         if args.command == "summarize-audits":
             from .daily_report import daily_report
 
-            daily_report(args.day, output=args.output, markdown=args.format == "markdown",
-                         overwrite=args.overwrite_output, time_column=args.time_column)
+            daily_report(args.day or args.batch, output=args.output, markdown=args.format == "markdown",
+                         overwrite=args.overwrite_output, time_column=args.time_column, labeled=args.batch is not None)
             return 0
         if args.calibration is not None and args.batch is not None:
             if args.calibration == args.batch or args.calibration.samefile(args.batch):

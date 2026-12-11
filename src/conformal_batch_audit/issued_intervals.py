@@ -87,6 +87,7 @@ def _unit_label(unit: str) -> str:
 def review_intervals(
     batch: Path, numeric_columns: tuple[str, str, str], time_column: str, model_column: Optional[str], unit: str,
     *, output: Path, markdown: bool, overwrite: bool, day_first: bool = False, decimal_comma_csv: bool = False,
+    misses_only: bool = False,
 ) -> None:
     unit = _unit_label(unit)
     actual, lower, upper = (column.strip().casefold() for column in numeric_columns)
@@ -148,6 +149,8 @@ def review_intervals(
     settings = [_DAY_FIRST_SETTING] if day_first else []
     if decimal_comma_csv:
         settings.append(_DECIMAL_COMMA_SETTING)
+    if misses_only:
+        settings.append(f"Miss rows in report: {n - covered}.")
     preamble = [*summary, *settings]
     if markdown:
         numeric_indices = {indices[name] for name in (actual, lower, upper)} - {time_index, model_index}
@@ -178,6 +181,7 @@ def review_intervals(
     export_rows = (
         [*(record.fields[index] for index in columns), *(row if include_review_time else row[1:])]
         for record, row in zip(records.rows, rows)
+        if not misses_only or row[1] != "Covered"
     )
     write_report(output, header, export_rows, [batch], markdown=markdown, overwrite=overwrite, preamble=preamble)
     print(*summary, f"Model column: {model_label or 'none'}.", *settings, f"Wrote {output}.", sep="\n")

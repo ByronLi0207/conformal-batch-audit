@@ -77,6 +77,119 @@ def test_markdown_has_summary_and_escapes_original_keys(tmp_path, capsys):
     assert '| 2026-10-19 | &lt;test&gt; | Covered | 0 |' in report
 
 
+def test_review_misses_only_keeps_full_coverage_and_source_keys(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'work-orders.csv'
+    batch.write_text(
+        HEADER
+        + '2026-10-19T17:00Z,22,18,22,v01,0008,\n'
+        + '2026-10-20T17:00Z,24.2,18,22,v01,0009,\n'
+        + '2026-10-21T17:00Z,16.75,18,22,v01,0010,\n',
+        encoding='utf-8',
+    )
+
+    assert review(batch, output, '--misses-only') == 0
+    printed = capsys.readouterr().out
+    assert 'Original interval coverage: 33.3% (1/3 covered).' in printed
+    assert 'Outside the interval: 1 below, 1 above.' in printed
+    assert 'Miss rows in report: 2.' in printed
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        header, *rows = csv.reader(file)
+    assert header[-2:] == ['Direction', 'Amount outside interval (MW)']
+    assert [(row[5], *row[-2:]) for row in rows] == [
+        ('0009', 'Above upper limit', '2.2'),
+        ('0010', 'Below lower limit', '1.25'),
+    ]
+
+
+def test_review_misses_only_decimal_comma_uses_exact_model_header(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'work-orders.csv'
+    batch.write_bytes((
+        '\ufefftimestamp;y;lower;upper;model_version;Model Version;Model;Link ID;Forecast ID;Note\r\n'
+        '2026-12-07T17:00Z;22,00;18,00;22,00;r6;preview;legacy;FBR-É7;0001;\r\n'
+        '2026-12-08T17:00Z;24,50;18,00;22,00;r6;preview;legacy;FBR-É7;0002;"Edge; East"\r\n'
+    ).encode('utf-8'))
+
+    assert main(['review-intervals', '--batch', str(batch), '--output', str(output), '--unit', 'ms',
+                 '--misses-only', '--decimal-comma-csv']) == 0
+    printed = capsys.readouterr().out
+    assert 'Original interval coverage: 50.0% (1/2 covered).' in printed
+    assert 'Largest miss: 2.50 ms above the upper limit at 2026-12-08T17:00:00Z (model r6).' in printed
+    assert 'Model column: model_version.' in printed
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        row, = csv.DictReader(file)
+    assert (row['Forecast ID'], row['Link ID'], row['Note'], row['y']) == ('0002', 'FBR-É7', 'Edge; East', '24,50')
+    assert row['Amount outside interval (ms)'] == '2.50'
+
+
+def test_review_misses_only_all_covered_keeps_full_review_header(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    full = tmp_path / 'full.csv'
+    output = tmp_path / 'work-orders.csv'
+    markdown = tmp_path / 'work-orders.md'
+    batch.write_text(HEADER + '2026/10/19,18,18,22,v01,0008,Verified\n', encoding='utf-8')
+
+    assert review(batch, full) == 0
+    assert review(batch, output, '--misses-only') == 0
+    with full.open(encoding='utf-8-sig', newline='') as file:
+        header, _ = csv.reader(file)
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        assert list(csv.reader(file)) == [header]
+    assert header[-3:] == ['Review time', 'Direction_2', 'Amount outside interval (MW)']
+
+    assert review(batch, markdown, '--misses-only', '--format', 'markdown') == 0
+    printed = capsys.readouterr().out
+    assert 'Original interval coverage: 100.0% (1/1 covered).' in printed
+    assert 'Miss rows in report: 0.' in printed
+    report = markdown.read_text(encoding='utf-8')
+    assert 'Miss rows in report: 0.' in report
+    assert '| 2026-' not in report
+
+
+@pytest.mark.parametrize(('actual', 'error'), [
+    ('', 'missing value'),
+    ('1.234', 'invalid decimal-comma value'),
+    ('1\u202f234,50', 'invalid decimal-comma value'),
+])
+def test_review_misses_only_rejects_bad_numbers_before_writing(tmp_path, capsys, actual, error):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'work-orders.csv'
+    output.write_text('previous work orders\n', encoding='utf-8')
+    batch.write_text(
+        'timestamp;y;lower;upper\n'
+        '2026-12-07T17:00Z;24,50;18,00;22,00\n'
+        f'2026-12-08T17:00Z;{actual};18,00;22,00\n',
+        encoding='utf-8',
+    )
+
+    with pytest.raises(SystemExit) as failure:
+        main(['review-intervals', '--batch', str(batch), '--output', str(output), '--unit', 'ms',
+              '--misses-only', '--decimal-comma-csv', '--overwrite-output'])
+    assert failure.value.code == 2
+    assert f"line 3, column 'y': {error}" in capsys.readouterr().err
+    assert output.read_text(encoding='utf-8') == 'previous work orders\n'
+
+
+def test_review_misses_only_still_rejects_conflicting_model_aliases(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'work-orders.csv'
+    batch.write_text(
+        'timestamp,y,lower,upper,Model,Model Version\n'
+        '2026-12-07T17:00Z,25,18,22,legacy,rtt-6\n',
+        encoding='utf-8',
+    )
+    options = ['review-intervals', '--batch', str(batch), '--output', str(output), '--unit', 'ms', '--misses-only']
+
+    with pytest.raises(SystemExit) as failure:
+        main(options)
+    assert failure.value.code == 2
+    assert 'multiple headers match model_version' in capsys.readouterr().err
+    assert not output.exists()
+    assert main([*options, '--model-column', 'Model Version']) == 0
+    assert '(model rtt-6).' in capsys.readouterr().out
+
+
 def test_excel_padding_columns_do_not_block_handoff(tmp_path):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'handoff.csv'

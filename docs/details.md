@@ -12,7 +12,7 @@ Pass `--help` to a subcommand to print its usage and options.
 - Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed. Multiple blank headers at the end are ignored when their cells are empty.
 - Use `.` as the decimal point and quote numbers with thousands commas, such as `"1,250.5"`. Convert decimal commas before export.
 - For issued interval reports, fill missing measurements from the source before running. A blank required value stops the report.
-- Reports read year-last slash dates as month/day/year by default. With `review-intervals` and `summarize-intervals`, use `--day-first` for day/month/year dates and timestamps. For other reports, convert day-first values to ISO before export.
+- Reports read year-last slash dates as month/day/year by default. With `review-intervals`, `summarize-intervals`, or `compare-intervals`, use `--day-first` for day/month/year dates and timestamps. For other reports, convert day-first values to ISO before export.
 
 ## Check score files
 
@@ -297,6 +297,24 @@ Wrote issued-no-model.csv.
 ```
 
 CSV is UTF-8 with a byte order mark for Excel. Import keys with leading zeros as text. For sharing, use `--format markdown --output issued-review.md` in place of `--output issued-review.csv`. The Markdown report shows the source keys, directions, and amounts, with shared input fields above the table. Use `--overwrite-output` to replace a report.
+
+Use `--misses-only` to export a work-order list while computing coverage and the largest miss over the full input. The output keeps the columns of the full review, including the CSV header when every forecast is covered.
+
+```sh
+conformal-batch-audit review-intervals --batch examples/synthetic-fiber-rtt-week.csv \
+  --actual-column 'Actual RTT ms' --lower-column 'P05 RTT ms' --upper-column 'P95 RTT ms' \
+  --time-column 'Target UTC' --model-column 'Forecast Revision' --unit ms \
+  --misses-only --output fiber-misses.csv
+```
+
+```text
+Original interval coverage: 71.4% (10/14 covered).
+Outside the interval: 1 below, 3 above.
+Largest miss: 3.25 ms above the upper limit at 2026-12-12T17:00:00Z (model rtt-6).
+Model column: Forecast Revision.
+Miss rows in report: 4.
+Wrote fiber-misses.csv.
+```
 
 The [synthetic parcel export](../examples/synthetic-parcel-week.csv) uses day/month/year for local target times. With `--day-first`, the CSV keeps the original target time and adds its ISO form in `Review time`.
 
@@ -584,6 +602,23 @@ Forecast keys come from Forecast Key. Target times use UTC.
 Wrote pump-signoff.csv.
 ```
 
+Use `--day-first` when year-last slash timestamps are written as day/month/year. It applies to the forecast file and roster, and ISO timestamps still work. In this theatre example, the [forecast export](../examples/synthetic-theatre-arrivals.csv) uses day-first timestamps and the [auditorium schedule](../examples/synthetic-theatre-roster.csv) uses ISO local times.
+
+```sh
+conformal-batch-audit compare-intervals --batch examples/synthetic-theatre-arrivals.csv \
+  --roster examples/synthetic-theatre-roster.csv --old-version doors-v1 --new-version doors-v2 \
+  --feeder-column Auditorium --time-column 'Arrival Slot' --model-column 'Forecast Revision' \
+  --actual-column 'Scanned Tickets' --lower-column 'P05 Arrivals' --upper-column 'P95 Arrivals' \
+  --roster-feeder-column 'Hall Code' --roster-time-column 'Scheduled Slot' \
+  --id-column 'Forecast Ref' --day-first --unit people --output theatre-signoff.csv
+```
+
+```text
+Expected 14 feeder targets. 12 paired, 1 missing one version, 1 missing both versions.
+Follow up on 3 targets (2 with missing forecasts, 1 with new misses).
+Overall paired forecasts show doors-v1 11/12 covered (91.67%), mean width 14 people and doors-v2 11/12 covered (91.67%), mean width 10 people.
+```
+
 ## Summarize daily audits
 
 Create `isne-audit.json` and `isne-misses.csv` with the plan and audit commands below, using the bundled [New England electricity demand inputs](case-isne.md). Give the summary each operating date, JSON report, and matching `--misses-output` file. Use `--id-column` with the timestamp column when you run the audit.
@@ -635,6 +670,35 @@ conformal-batch-audit summarize-audits --day 2026-12-07 greenhouse-monday.json g
 | Batch date | Audit decision | Audited coverage | Strongest window (UTC) | Detail file |
 | --- | --- | --- | --- | --- |
 | 2026-12-07 | Alert | 7/12 (58.33%) | 2026-12-07T01:30:00Z to 2026-12-07T03:00:00Z | [greenhouse-monday-misses.csv](greenhouse-monday-misses.csv) |
+```
+
+### Report multiple batches on one service date
+
+For independently audited batches on the same service date, repeat `--batch DATE LABEL JSON CSV` in place of `--day`. The report keeps one row per batch and the order supplied. Labels for a date must be distinct, ignoring case and surrounding spaces. Supply separate JSON and detail files for each batch on a date.
+
+This synthetic transit export shows two prescheduled peak-service samples. The morning audit exits with code 1 for an alert, and the evening audit exits with code 0.
+
+```sh
+conformal-batch-audit plan --intervals --closed --coverage 0.9 --n-calibration 19 \
+  --batch-size 12 --windows 3,4 --actual-column observed_passengers \
+  --lower-column p05_passengers --upper-column p95_passengers > transit-plan.json
+for period in am pm; do
+  conformal-batch-audit audit --plan transit-plan.json \
+    --calibration examples/synthetic-transit-calibration.csv \
+    --batch "examples/synthetic-transit-$period.csv" --id-column trip_id \
+    --json --misses-output "transit-$period-misses.csv" > "transit-$period.json"
+done
+conformal-batch-audit summarize-audits \
+  --batch 2026-12-08 'Morning peak' transit-am.json transit-am-misses.csv \
+  --batch 2026-12-08 'Evening peak' transit-pm.json transit-pm-misses.csv \
+  --time-column target_utc --format markdown --output transit-week.md
+```
+
+```markdown
+| Batch date | Batch label | Audit decision | Audited coverage | Strongest window (UTC) | Detail file |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-08 | Morning peak | Alert | 7/12 (58.33%) | 2026-12-08T14:45:00Z to 2026-12-08T15:30:00Z | [transit-am-misses.csv](transit-am-misses.csv) |
+| 2026-12-08 | Evening peak | No alert | 11/12 (91.67%) |  | [transit-pm-misses.csv](transit-pm-misses.csv) |
 ```
 
 ## From Python

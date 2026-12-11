@@ -1,6 +1,7 @@
 import csv
 from fractions import Fraction
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -198,12 +199,14 @@ def greenhouse_audit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> tupl
     return report, detail
 
 
+@pytest.mark.parametrize("labeled", [False, True], ids=["day", "batch"])
 def test_summarize_audits_selects_target_time_separately_from_forecast_id(
-    tmp_path: Path, greenhouse_audit: tuple[Path, Path],
+    tmp_path: Path, greenhouse_audit: tuple[Path, Path], labeled: bool,
 ) -> None:
     report, detail = greenhouse_audit
     output = tmp_path / "week.csv"
-    assert main(["summarize-audits", "--day", "2026-12-07", str(report), str(detail),
+    args = ["--batch", "2026-12-07", "Monday vent test"] if labeled else ["--day", "2026-12-07"]
+    assert main(["summarize-audits", *args, str(report), str(detail),
                  "--time-column", "Target UTC", "--output", str(output)]) == 0
     with output.open(encoding="utf-8-sig", newline="") as file:
         row = next(csv.DictReader(file))
@@ -290,3 +293,145 @@ def test_summarize_audits_explicit_time_handles_one_row_without_a_window(
     assert row["Rows"] == "1"
     assert row["Audited coverage (%)"] == "100.00"
     assert "Strongest window start (UTC)" not in row
+
+
+def test_summarize_audits_reports_distinct_batches_on_the_same_date(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = tmp_path / "plan.json"
+    assert main(["plan", "--intervals", "--closed", "--coverage", "0.9", "--n-calibration", "19",
+                 "--batch-size", "12", "--windows", "3,4", "--actual-column", "observed_passengers",
+                 "--lower-column", "p05_passengers", "--upper-column", "p95_passengers"]) == 0
+    plan.write_text(capsys.readouterr().out, encoding="utf-8")
+    output = tmp_path / "week.csv"
+    summary = ["summarize-audits", "--time-column", "target_utc", "--output", str(output)]
+    for period, label, status in [("am", "Morning peak", 1), ("pm", "Evening peak", 0)]:
+        report, detail = tmp_path / f"{period}.json", tmp_path / f"{period}-misses.csv"
+        assert main(["audit", "--plan", str(plan), "--json",
+                     "--calibration", str(EXAMPLES / "synthetic-transit-calibration.csv"),
+                     "--batch", str(EXAMPLES / f"synthetic-transit-{period}.csv"), "--id-column", "trip_id",
+                     "--misses-output", str(detail)]) == status
+        report.write_text(capsys.readouterr().out, encoding="utf-8")
+        summary.extend(("--batch", "2026-12-08", label, str(report), str(detail)))
+
+    assert main(summary) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "Summarized 2 batches of audited coverage (1 alert)."
+    with output.open(encoding="utf-8-sig", newline="") as file:
+        reader = csv.DictReader(file)
+        morning, evening = reader
+        assert reader.fieldnames[:2] == ["Batch date", "Batch label"]
+    assert morning["Batch date"] == evening["Batch date"] == "2026-12-08"
+    assert (morning["Batch label"], morning["Audit decision"], morning["Audited coverage (%)"]) == (
+        "Morning peak", "Alert", "58.33",
+    )
+    assert morning["Strongest window start (UTC)"] == "2026-12-08T14:45:00Z"
+    assert morning["Detail file"] == "am-misses.csv"
+    assert (evening["Batch label"], evening["Audit decision"], evening["Audited coverage (%)"]) == (
+        "Evening peak", "No alert", "91.67",
+    )
+    assert evening["Strongest window start (UTC)"] == ""
+    assert evening["Detail file"] == "pm-misses.csv"
+
+
+@pytest.mark.parametrize("repeated_file", ["json", "detail"])
+def test_labeled_audits_reject_reused_input_on_one_date(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], day_files: tuple[Path, Path, Path, Path],
+    repeated_file: str,
+) -> None:
+    report, detail, _, _ = day_files
+    other_report, other_detail = tmp_path / "other.json", tmp_path / "other.csv"
+    if repeated_file == "json":
+        other_report.symlink_to(report)
+        other_detail.write_bytes(detail.read_bytes())
+        repeated_path = other_report
+    else:
+        other_report.write_bytes(report.read_bytes())
+        os.link(detail, other_detail)
+        repeated_path = other_detail
+    output = tmp_path / "daily.csv"
+    output.write_text("previous report\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(["summarize-audits",
+              "--batch", "2024-01-16", "AM", str(report), str(detail),
+              "--batch", "1/16/2024", "PM", str(other_report), str(other_detail),
+              "--output", str(output), "--overwrite-output"])
+
+    assert error.value.code == 2
+    assert f"{repeated_path}: audit file already used for 2024-01-16" in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "previous report\n"
+
+
+@pytest.mark.parametrize(("options", "problem"), [
+    ("blank", "--batch needs a nonempty label"),
+    ("duplicate", "duplicate batch label 'morning peak' for 2024-01-16"),
+    ("mixed", "not allowed with argument --day"),
+    ("missing", "expected 4 arguments"),
+])
+def test_labeled_audits_validate_input_options_without_replacing_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], day_files: tuple[Path, Path, Path, Path],
+    options: str, problem: str,
+) -> None:
+    report, detail, other_report, other_detail = day_files
+    output = tmp_path / "daily.csv"
+    output.write_text("previous report\n", encoding="utf-8")
+    morning = ["--batch", "2024-01-16", "Morning Peak", str(report), str(detail)]
+    if options == "blank":
+        inputs = ["--batch", "2024-01-16", " \t", str(report), str(detail)]
+    elif options == "duplicate":
+        inputs = [*morning, "--batch", "1/16/2024", " morning peak ", str(other_report), str(other_detail)]
+    elif options == "mixed":
+        inputs = ["--day", "2024-01-16", str(other_report), str(other_detail), *morning]
+    else:
+        inputs = ["--batch", "2024-01-16", str(report), str(detail)]
+
+    with pytest.raises(SystemExit) as error:
+        main(["summarize-audits", *inputs, "--output", str(output), "--overwrite-output"])
+
+    assert error.value.code == 2
+    assert problem in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "previous report\n"
+
+
+def test_labeled_audit_one_row_with_bom_crlf_and_escaped_label(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calibration, batch, report, detail, output = (
+        tmp_path / name for name in ("calibration.csv", "batch.csv", "audit.json", "flags.csv", "daily.md")
+    )
+    calibration.write_text("score\n" + "\n".join(str(n) for n in range(1, 20)), encoding="utf-8")
+    batch.write_bytes(("score,trip_id,target_utc,timestamp\r\n"
+                       "1,001,2026-12-08T14:00:00Z,2026-12-08T15:00:00Z\r\n").encode("utf-8-sig"))
+    assert main(["check", "--calibration", str(calibration), "--batch", str(batch), "--coverage", "0.9",
+                 "--closed", "--windows", "1", "--id-column", "trip_id", "--misses-output", str(detail),
+                 "--json"]) == 0
+    report.write_text(capsys.readouterr().out, encoding="utf-8")
+    detail.write_bytes(detail.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8-sig"))
+
+    assert main(["summarize-audits", "--batch", "12/8/2026", " Caf\u00e9 | Route _12_ ", str(report),
+                 str(detail), "--time-column", "target_utc", "--format", "markdown", "--output", str(output)]) == 0
+
+    assert "Summarized 1 batch of audited coverage (0 alerts)." in capsys.readouterr().out
+    table = [line for line in output.read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+    assert table[0] == "| Batch date | Batch label | Audit decision | Audited coverage | Detail file |"
+    assert table[2] == (
+        "| 2026-12-08 | Caf\u00e9 \\| Route \\_12\\_ | No alert | 1/1 (100.00%) | [flags.csv](flags.csv) |"
+    )
+
+
+def test_labeled_audit_rejects_decimal_comma_in_json_numeric_field(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], day_files: tuple[Path, Path, Path, Path],
+) -> None:
+    report, detail, _, _ = day_files
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    payload["coverage"] = "70,83"
+    report.write_text(json.dumps(payload), encoding="utf-8")
+    output = tmp_path / "daily.csv"
+
+    with pytest.raises(SystemExit) as error:
+        main(["summarize-audits", "--batch", "2024-01-16", "AM", str(report), str(detail),
+              "--output", str(output)])
+
+    assert error.value.code == 2
+    assert "coverage disagrees with the miss count and batch size" in capsys.readouterr().err
+    assert not output.exists()
