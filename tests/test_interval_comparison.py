@@ -89,6 +89,12 @@ def test_local_peak_can_cross_midnight_and_markdown_shows_settings(tmp_path):
      2, 'target hour', 'check that both versions share target times'),
     (['F07,v1,2026-09-11T23:00Z,12,8,10,', 'F07,v2,2026-09-11T23:00Z,12,8,14,',
       'F07,v3,2026-09-11T23:00Z,12,8,14,'], 4, 'model version', 'export only the two versions'),
+    (['F07,v1,2026-09-11T22:00Z,12,8,10,', 'F07,v2,2026-09-11T22:00Z,12,8,14,',
+      'F07,v1,2026-09-11T23:00Z,12,8,10,', 'F07 ,v2,2026-09-11T23:00Z,12,8,14,'],
+     5, 'feeder id', 'remove leading and trailing whitespace'),
+    (['F07,v1,2026-09-11T22:00Z,12,8,10,', 'F07,v2,2026-09-11T22:00Z,12,8,14,',
+      'F07,v1,2026-09-11T23:00Z,12,8,10,', 'F07," v2",2026-09-11T23:00Z,12,8,14,'],
+     5, 'model version', 'remove leading and trailing whitespace'),
 ])
 def test_bad_comparison_rows_name_file_line_column_and_fix(tmp_path, capsys, rows, line, column, fix):
     batch, output = tmp_path / 'week.csv', tmp_path / 'peak.csv'

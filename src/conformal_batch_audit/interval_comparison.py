@@ -77,6 +77,10 @@ def compare_intervals(
     uses_offsets = None
     for record in records.rows:
         feeder, version, raw_time = (record.fields[index] for index in (feeder_index, model_index, time_index))
+        for name, key in ((feeder_name, feeder), (model_name, version)):
+            if key != key.strip():
+                raise ValueError(f"{record.location}, column {name!r}: remove leading and trailing whitespace "
+                                 f"from {key!r} and rerun the comparison")
         time_location = f"{record.location}, column {time_name!r}"
         try:
             target = parse_target_time(raw_time)

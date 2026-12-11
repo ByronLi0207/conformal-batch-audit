@@ -26,6 +26,7 @@ _ASCII_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[
 _GROUPED_DECIMAL = re.compile(r"[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?")
 _IntervalColumns = tuple[str, str, str]
 _INTERVAL_COLUMNS = ("y", "lower", "upper")
+_INTERVAL_COLUMN_ROLES = ("actual", "lower", "upper")
 _INTERVAL_COLUMN_OPTIONS = ("--actual-column", "--lower-column", "--upper-column")
 _INTERVAL_PRECISION = 1000
 _MISS_COLUMNS = ("row_number", "missed")
@@ -46,6 +47,7 @@ class _AnalysisSettings(NamedTuple):
     alarm_rule: str
     input_format: str = "score"
     coverage: Optional[str] = None
+    interval_columns: Optional[_IntervalColumns] = None
 
 
 class _BatchRecord(NamedTuple):
@@ -243,8 +245,9 @@ def _parse_intervals(
     # Bound the work for extreme exponents while preserving exact score ties.
     context = _interval_context()
     actual_name, lower_name, upper_name = columns
-    hint = (" With check or audit, use --actual-column, --lower-column, and --upper-column "
-            "to select different names.")
+    hint = (" Select custom headers with --actual-column, --lower-column, and --upper-column "
+            "on plan --intervals or check --intervals. With audit, use the headers saved in the plan "
+            "or select them on audit if the plan has no column names.")
     scores = []
     for location, (y, lower, upper) in _csv_values(path, file, columns, records=records, missing_columns_hint=hint):
         if lower > upper:
@@ -323,11 +326,12 @@ def _read_frozen_plan(
     data = json.loads(content.decode("utf-8-sig"), object_pairs_hook=_unique_plan_object)
     required = {"n_calibration", "rank", "batch_size", "windows", "alpha"}
     settings_fields = {"analysis_mode", "alarm_rule"}
-    optional = {"tie_seed", "input_sha256", "input_format", "coverage"} | settings_fields
+    input_fields = {"input_format", "coverage", "interval_columns"}
+    optional = {"tie_seed", "input_sha256"} | input_fields | settings_fields
     if not isinstance(data, dict) or not required <= data.keys() <= required | optional:
         raise ValueError("plan must contain n_calibration, rank, batch_size, windows and alpha. "
                          "Allowed additional fields are tie_seed, input_sha256, input_format, coverage, "
-                         "analysis_mode and alarm_rule")
+                         "interval_columns, analysis_mode and alarm_rule")
     if not isinstance(data["windows"], list):
         raise ValueError("plan windows must be an array of integers")
     for key in ("n_calibration", "rank", "batch_size"):
@@ -341,7 +345,7 @@ def _read_frozen_plan(
         raise ValueError("plan input_sha256 must contain lowercase SHA-256 strings for calibration and batch")
     tie_seed = parse_tie_seed(data.get("tie_seed"))
     settings = None
-    if (settings_fields | {"input_format", "coverage"}) & data.keys():
+    if (settings_fields | input_fields) & data.keys():
         if not settings_fields <= data.keys():
             raise ValueError("plan must specify analysis_mode and alarm_rule together")
         if data["analysis_mode"] not in _ANALYSIS_MODES or data["alarm_rule"] not in _ALARM_RULES:
@@ -354,7 +358,19 @@ def _read_frozen_plan(
             rank = math.ceil((data["n_calibration"] + 1) * parse_coverage(coverage))
             if data["rank"] != rank:
                 raise ValueError("plan coverage does not match the frozen rank")
-        settings = _AnalysisSettings(data["analysis_mode"], data["alarm_rule"], input_format, coverage)
+        interval_columns = None
+        if "interval_columns" in data:
+            if input_format != "intervals":
+                raise ValueError(f"{path}: interval_columns requires input_format 'intervals'. "
+                                 "Create the plan with plan --intervals or remove interval_columns for score CSVs.")
+            mapping = data["interval_columns"]
+            if (not isinstance(mapping, dict) or mapping.keys() != set(_INTERVAL_COLUMN_ROLES) or
+                    any(not isinstance(name, str) or not name.strip() for name in mapping.values())):
+                raise ValueError(f"{path}: interval_columns needs nonempty CSV header names for actual, lower, "
+                                 "and upper. Recreate the plan with plan --intervals and the column options.")
+            interval_columns = cast(_IntervalColumns, tuple(mapping[role].strip().casefold()
+                                                           for role in _INTERVAL_COLUMN_ROLES))
+        settings = _AnalysisSettings(data["analysis_mode"], data["alarm_rule"], input_format, coverage, interval_columns)
     elif expected_sha256 is not None:
         raise ValueError("plan SHA-256 requires explicit analysis_mode and alarm_rule. Recreate this legacy plan.")
     plan = AuditPlan(data["n_calibration"], data["rank"], data["batch_size"],
@@ -384,6 +400,8 @@ def plan_payload(
             payload["input_format"] = settings.input_format
         if settings.coverage is not None:
             payload["coverage"] = settings.coverage
+        if settings.interval_columns is not None:
+            payload["interval_columns"] = dict(zip(_INTERVAL_COLUMN_ROLES, settings.interval_columns))
     return payload
 
 
@@ -726,16 +744,18 @@ class _StoreOnce(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
-def _evaluation_interval_columns(args: argparse.Namespace, input_format: str) -> Optional[_IntervalColumns]:
+def _evaluation_interval_columns(
+    args: argparse.Namespace, input_format: str, defaults: _IntervalColumns = _INTERVAL_COLUMNS,
+) -> Optional[_IntervalColumns]:
+    requested = (args.actual_column, args.lower_column, args.upper_column)
     if input_format == "score":
-        seen = getattr(args, "_seen_options", ())
-        used = [option for option in _INTERVAL_COLUMN_OPTIONS if option[2:].replace("-", "_") in seen]
+        used = [option for option, name in zip(_INTERVAL_COLUMN_OPTIONS, requested) if name is not None]
         if used:
             correction = "use check --intervals" if args.command == "check" else "create a plan with plan --intervals"
             raise ValueError(f"Column selection requires interval CSVs. Remove {', '.join(used)} or {correction}.")
         return None
-    columns = (args.actual_column.strip().casefold(), args.lower_column.strip().casefold(),
-               args.upper_column.strip().casefold())
+    columns = cast(_IntervalColumns, tuple(default if name is None else name.strip().casefold()
+                                          for name, default in zip(requested, defaults)))
     for option, name in zip(_INTERVAL_COLUMN_OPTIONS, columns):
         if not name:
             raise ValueError(f"{option} needs a nonempty column name from the CSV header")
@@ -799,10 +819,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     compare = sub.add_parser("compare-intervals", help="compare coverage and width on matching targets from two versions")
     for intervals in (issued, grouped, compare):
         intervals.add_argument("--batch", type=Path, required=True, action=_StoreOnce, help="CSV of issued intervals")
-    for intervals in (audit, quick, issued, grouped, compare):
+    for intervals in (design, audit, quick, issued, grouped, compare):
         for option, default, label in zip(_INTERVAL_COLUMN_OPTIONS, _INTERVAL_COLUMNS,
                                           ("actual value", "lower limit", "upper limit")):
-            intervals.add_argument(option, default=default, action=_StoreOnce,
+            intervals.add_argument(option, default=default if intervals in (issued, grouped, compare) else None,
+                                   action=_StoreOnce,
                                    help=f"{label} column (default: {default})")
     for intervals in (issued, compare):
         intervals.add_argument("--time-column", default="timestamp", action=_StoreOnce,
@@ -895,8 +916,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             tie_seed = parse_tie_seed(args.tie_seed)
             alpha = parse_alpha(args.alpha)
             input_format = "intervals" if args.intervals else "score"
+            interval_columns = _evaluation_interval_columns(args, input_format)
+            save_columns = any(name is not None for name in (args.actual_column, args.lower_column, args.upper_column))
             settings = _AnalysisSettings("closed" if args.closed else "randomized", args.alarm_rule, input_format,
-                                         args.coverage.strip() if args.coverage is not None else None)
+                                         args.coverage.strip() if args.coverage is not None else None,
+                                         interval_columns if save_columns else None)
             if args.closed and tie_seed is not None:
                 raise ValueError("--closed cannot be used with a fixed tie_seed")
             if (args.calibration is None) != (args.batch is None):
@@ -904,7 +928,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             preflight_plan(plan)
             digests = None
             if args.calibration is not None:
-                interval_columns = _INTERVAL_COLUMNS if args.intervals else None
                 calibration, cal_digest = _read_fingerprinted_input(args.calibration, interval_columns)
                 batch, batch_digest = _read_fingerprinted_input(args.batch, interval_columns)
                 _check_input_sizes(plan, len(calibration), len(batch))
@@ -919,7 +942,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     raise ValueError("plan SHA-256 must be a 64-digit hexadecimal fingerprint")
             plan, alpha, tie_seed, digests, settings = _read_frozen_plan(args.plan, expected_sha256)
             input_format = settings.input_format if settings is not None else "score"
-            interval_columns = _evaluation_interval_columns(args, input_format)
+            saved_columns = settings.interval_columns if settings is not None else None
+            interval_columns = _evaluation_interval_columns(args, input_format, saved_columns or _INTERVAL_COLUMNS)
+            if saved_columns is not None and interval_columns is not None and interval_columns != saved_columns:
+                conflicts = [f"{option} {name!r} (use {saved!r})"
+                             for option, name, saved in zip(_INTERVAL_COLUMN_OPTIONS, interval_columns, saved_columns)
+                             if name != saved]
+                raise ValueError(f"{args.plan}: interval_columns conflicts with {', '.join(conflicts)}. "
+                                 "Use the saved names or omit the conflicting options.")
             if digests is None:
                 calibration = _read_input(args.calibration, interval_columns)
                 batch = _read_input(args.batch, interval_columns, records=records)

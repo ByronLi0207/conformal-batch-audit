@@ -1,5 +1,6 @@
 import csv
 from fractions import Fraction
+from hashlib import sha256
 from itertools import combinations
 import json
 from pathlib import Path
@@ -33,20 +34,26 @@ def test_interval_text_reports_adjustment_with_and_without_details(
     assert detailed.count(adjustment) == 1
 
 
-def test_interval_check_lists_all_missing_columns_and_how_to_select_them(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize("command", ["check", "plan"])
+def test_interval_commands_list_all_missing_columns_and_how_to_select_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str,
 ) -> None:
     calibration, batch = tmp_path / "cal.csv", tmp_path / "batch.csv"
     calibration.write_text("y,lower,upper\n12,10,10\n14,10,10\n", encoding="utf-8")
     batch.write_text("\nactual,lower_90,upper_90\n13,10,10\n", encoding="utf-8-sig")
 
+    args = [command, "--intervals", "--coverage", "0.6", "--calibration", str(calibration), "--batch", str(batch)]
+    if command == "plan":
+        args += ["--n-calibration", "2", "--batch-size", "1"]
     with pytest.raises(SystemExit) as error:
-        main(interval_command(calibration, batch))
+        main(args)
     captured = capsys.readouterr()
     assert error.value.code == 2 and captured.out == ""
     assert f"{batch}: line 2, columns 'y', 'lower', 'upper': missing required columns" in captured.err
     assert "rename or add" in captured.err.lower()
     assert all(flag in captured.err for flag in ("--actual-column", "--lower-column", "--upper-column"))
+    if command == "plan":
+        assert "plan --intervals" in captured.err
 
 
 @pytest.mark.parametrize("command", ["check", "audit", "bound audit"])
@@ -87,8 +94,94 @@ def test_interval_evaluators_use_selected_columns_for_scoring_and_export(
     assert Fraction(row["calibrated_upper"]) == 1014
 
 
-@pytest.mark.parametrize("command", ["check", "audit"])
-def test_score_evaluators_reject_interval_column_options(
+@pytest.mark.parametrize("bind_files", [True, False], ids=["bound", "design-only"])
+def test_interval_plan_saves_custom_headers_for_audit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], bind_files: bool,
+) -> None:
+    calibration, batch, plan_path = (tmp_path / name for name in ("cal.csv", "batch.csv", "plan.json"))
+    calibration.write_text("load,Lo,hi\n12,10,10\n14,10,10\n", encoding="utf-8-sig")
+    batch.write_text("hi,load,Lo\n10,15,10\n", encoding="utf-8-sig")
+    files = ["--calibration", str(calibration), "--batch", str(batch)]
+    design = ["--intervals", "--closed", "--coverage", "0.6"]
+    columns = ["--actual-column", " LOAD ", "--lower-column", "Lo", "--upper-column", "hi"]
+    binding = files if bind_files else []
+
+    assert main(["plan", *design, "--n-calibration", "2", "--batch-size", "1", *columns, *binding]) == 0
+    payload = capsys.readouterr().out
+    plan = json.loads(payload)
+    assert plan["interval_columns"] == {"actual": "load", "lower": "lo", "upper": "hi"}
+    if bind_files:
+        assert plan["input_sha256"] == {
+            "calibration": sha256(calibration.read_bytes()).hexdigest(),
+            "batch": sha256(batch.read_bytes()).hexdigest(),
+        }
+    else:
+        assert "input_sha256" not in plan
+    plan_path.write_text(payload, encoding="utf-8")
+
+    audit = ["audit", "--plan", str(plan_path), *files, "--json"]
+    if bind_files:
+        audit += ["--plan-sha256", sha256(plan_path.read_bytes()).hexdigest()]
+    assert main(audit) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["plan"] == plan
+    assert report["threshold"] == 4
+    assert report["miss_positions"] == [1]
+    assert main([*audit, "--lower-column", " LO "]) == 0
+    assert json.loads(capsys.readouterr().out) == report
+
+
+def test_interval_audit_rejects_conflicting_saved_header_selection(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calibration, batch, plan_path = (tmp_path / name for name in ("cal.csv", "batch.csv", "plan.json"))
+    calibration.write_text("load,lo,hi,y\n12,10,10,0\n14,10,10,0\n", encoding="utf-8-sig")
+    batch.write_text("load,lo,hi,y\n15,10,10,0\n", encoding="utf-8-sig")
+    files = ["--calibration", str(calibration), "--batch", str(batch)]
+    assert main(["plan", "--intervals", "--closed", "--coverage", "0.6",
+                 "--n-calibration", "2", "--batch-size", "1"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    plan["interval_columns"] = {"actual": "load", "lower": "lo", "upper": "hi"}
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(["audit", "--plan", str(plan_path), *files, "--actual-column", "y", "--json"])
+    result = capsys.readouterr()
+    assert error.value.code == 2 and not result.out
+    assert f"{plan_path}: interval_columns" in result.err
+    assert "--actual-column 'y'" in result.err and "use 'load'" in result.err
+
+
+@pytest.mark.parametrize(
+    "input_format,columns,fix",
+    [
+        ("intervals", {"actual": "load", "lower": "lo"}, "nonempty CSV header names"),
+        ("intervals", {"actual": " ", "lower": "lo", "upper": "hi"}, "nonempty CSV header names"),
+        ("intervals", {"actual": 1, "lower": "lo", "upper": "hi"}, "nonempty CSV header names"),
+        ("score", {"actual": "load", "lower": "lo", "upper": "hi"}, "plan --intervals"),
+    ],
+)
+def test_invalid_saved_interval_columns_name_plan_and_how_to_fix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], input_format: str, columns: dict, fix: str,
+) -> None:
+    calibration, batch, plan_path = (tmp_path / name for name in ("cal.csv", "batch.csv", "plan.json"))
+    for path in (calibration, batch):
+        path.write_text("score\n1\n", encoding="utf-8-sig")
+    plan = {"n_calibration": 1, "rank": 1, "batch_size": 1, "windows": [1], "alpha": "0.05",
+            "analysis_mode": "closed", "alarm_rule": "product", "input_format": input_format,
+            "interval_columns": columns}
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(["audit", "--plan", str(plan_path), "--calibration", str(calibration), "--batch", str(batch)])
+    result = capsys.readouterr()
+    assert error.value.code == 2 and not result.out
+    assert f"{plan_path}: interval_columns" in result.err
+    assert fix in result.err
+
+
+@pytest.mark.parametrize("command", ["check", "audit", "plan"])
+def test_score_commands_reject_interval_column_options(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str,
 ) -> None:
     calibration, batch, plan = (tmp_path / name for name in ("cal.csv", "batch.csv", "plan.json"))
@@ -97,10 +190,13 @@ def test_score_evaluators_reject_interval_column_options(
     if command == "check":
         evaluate = ["check", "--coverage", "0.6"]
         action = "check --intervals"
-    else:
+    elif command == "audit":
         assert main(["plan", "--n-calibration", "2", "--batch-size", "1", "--coverage", "0.6"]) == 0
         plan.write_text(capsys.readouterr().out, encoding="utf-8")
         evaluate = ["audit", "--plan", str(plan)]
+        action = "plan --intervals"
+    else:
+        evaluate = ["plan", "--n-calibration", "2", "--batch-size", "1", "--coverage", "0.6"]
         action = "plan --intervals"
 
     with pytest.raises(SystemExit) as error:

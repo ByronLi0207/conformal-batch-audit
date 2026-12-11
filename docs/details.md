@@ -8,7 +8,7 @@ Pass `--help` to a subcommand to print its usage and options.
 
 - Use two distinct UTF-8 CSV files and keep the batch in prediction order.
 - Use a `score` column with finite values. A larger score means a worse fit.
-- For intervals, the default headers are `y`, `lower`, and `upper`. With `check --intervals` or `audit` using an interval plan, select different headers with `--actual-column`, `--lower-column`, and `--upper-column`. Each selected name applies to both CSVs.
+- For intervals, the default headers are `y`, `lower`, and `upper`. Select different headers on `plan --intervals` or `check --intervals` with `--actual-column`, `--lower-column`, and `--upper-column`. Each selected name applies to both CSVs. `audit` uses any headers saved in the plan.
 - Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed.
 - Use `.` as the decimal point and quote numbers with thousands commas, such as `"1,250.5"`. Convert decimal commas before export.
 
@@ -72,7 +72,7 @@ Tie replay code: 0x1
 
 ## Plan a check for prediction intervals
 
-Create `interval-plan.json` with the `plan` command below. Use the default headers `y`, `lower`, and `upper` or select your headers when running `audit`. The bounds must come from the same predictor before conformal calibration. The tool scores each row as `max(lower - y, y - upper)` and uses cutoff `q` to form `[lower - q, upper + q]`.
+Create `interval-plan.json` with the `plan` command below. Use the default headers `y`, `lower`, and `upper` or select your headers when creating the plan. The bounds must come from the same predictor before conformal calibration. The tool scores each row as `max(lower - y, y - upper)` and uses cutoff `q` to form `[lower - q, upper + q]`.
 The text report shows the per-side adjustment `q` in the input units, including with `--details`. A negative adjustment shrinks the interval.
 
 Before looking at outcomes, save the output of `plan` with your expected row counts. It checks the window design and converts coverage to a cutoff rank. Add `--closed` to use literal interval containment, including endpoints. The example CSVs contain synthetic load readings.
@@ -95,7 +95,7 @@ Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count a
 
 Omit `--intervals` in `plan` for score files, or use `check --intervals` for a direct check. Use a known cutoff rank with `plan --rank` in place of `--coverage`. The [plan guide](#save-a-plan-for-score-files) covers replay codes, optional file verification, and JSON fields.
 
-For headers such as `actual`, `lower_90`, and `upper_90`, add `--actual-column actual --lower-column lower_90 --upper-column upper_90` to `check --intervals` or `audit`. Use the same column choices when repeating an audit. Creating an interval plan with input file hashes requires the default headers. For files with custom headers only, create the plan without the CSV paths as shown above, then select the headers on `audit`.
+For headers such as `actual`, `lower_90`, and `upper_90`, add `--actual-column actual --lower-column lower_90 --upper-column upper_90` to `plan --intervals` or `check --intervals`. The plan saves all three names in `interval_columns` when you use any of these options. Pass both `--calibration` and `--batch` to `plan` to save the file fingerprints too. With `audit`, you can omit the column options if the plan saved the names. Any name you supply must agree with the saved name. If the plan has no saved column names, you can select headers on `audit`.
 
 See the [real demand forecast audit](case-isne.md) for a complete example with hourly data.
 
@@ -369,7 +369,7 @@ Wrote weekly-comparison.md.
 | F12 | da-v2.4 | 35 | 33/35 (94.29%) | 3.71 |
 | F12 | da-v2.5 | 35 | 35/35 (100.00%) | 4.72 |
 
-Use `--feeder-column`, `--model-column`, and `--time-column` to select headers. The defaults are `feeder_id`, `model_version`, and `timestamp`. Give each feeder, target time, and version one row. The actual load must agree within each pair. The report counts excluded forecasts when a matching version is missing. Use `--coverage` to label other nominal levels.
+Use `--feeder-column`, `--model-column`, and `--time-column` to select headers. The defaults are `feeder_id`, `model_version`, and `timestamp`. Remove leading and trailing spaces from feeder IDs and version values before comparing. Give each feeder, target time, and version one row. The actual load must agree within each pair. The report counts excluded forecasts when a matching version is missing. Use `--coverage` to label other nominal levels.
 
 Omit both peak options to include all hours. For timestamps with offsets, pass the local fixed offset with the peak range. For local timestamps, pass just the range. The start is included and the end is excluded, so the example includes the five whole hours from 16:00 through 20:00. A range such as `22:00-02:00` wraps past midnight. Supply a consistent offset for the review dates or use an export with local target times for the peak filter. Use `--output weekly-comparison.csv` without `--format markdown` for Excel.
 
