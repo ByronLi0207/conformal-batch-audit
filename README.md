@@ -27,7 +27,7 @@ uvx --from git+https://github.com/ByronLi0207/conformal-batch-audit conformal-ba
 ## Check a batch of scores
 
 Choose one batch and fix its row order, the score rule, and the window widths before looking at the outcomes.
-The alert assumes that scores from calibration and the batch are jointly exchangeable.
+The alert assumes exchangeability. Any arrangement of the scores across the calibration and batch positions must be as likely as any other. A shift in the score distribution between calibration and the batch breaks that assumption.
 
 This example raises an alert. `check` and `audit` exit with code 0 for no alert,
 1 for an alert, and 2 for an input or design error.
