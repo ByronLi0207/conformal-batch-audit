@@ -8,6 +8,7 @@ from conformal_batch_audit.cli import main
 
 
 HEADER = ' Operating Date ,Feeder ID,Model Version,Reading ID,Actual MW,Low MW,High MW,Unused\n'
+TIMED_HEADER = HEADER.rstrip('\n') + ', Target Time \n'
 
 
 def summarize(batch: Path, output: Path, *extra: str,
@@ -42,7 +43,8 @@ def test_csv_counts_by_operating_day_feeder_and_model(tmp_path, capsys):
         header, *rows = csv.reader(file)
 
     assert header == ['Operating Date', 'Feeder ID', 'Model Version', 'Hours covered', 'Total hours',
-                      'Coverage (%)', 'Below lower limit', 'Above upper limit', 'Largest miss (MW)',
+                      'Coverage (%)', 'Below lower limit', 'Above upper limit',
+                      'Largest miss (MW, negative below, positive above)',
                       'Largest miss record key (Reading ID)']
     # 1250 is at the endpoint. The two misses tie: 1200 - 1194.75 = 1255.25 - 1250 = 5.25.
     assert [row[:5] for row in rows] == [
@@ -51,7 +53,7 @@ def test_csv_counts_by_operating_day_feeder_and_model(tmp_path, capsys):
     ]
     assert float(rows[0][5]) == pytest.approx(100 / 3, abs=0.01)
     assert rows[0][6:8] == ['1', '1']
-    assert Decimal(rows[0][8]) == Decimal('5.25')
+    assert Decimal(rows[0][8]) == Decimal('-5.25')
     assert rows[0][9] == '000042'
     assert rows[1][6:] == rows[3][6:] == ['0', '0', '', '']
     assert rows[2][6:8] == ['0', '1']
@@ -79,20 +81,153 @@ def test_markdown_keeps_shared_keys_and_settings_above_table(tmp_path):
     assert '| 2026-09-11 | 1/1 (100.00%) | 0 | 0 |  |  |' in table
 
 
-def test_csv_omits_both_empty_worst_miss_columns(tmp_path, capsys):
+@pytest.mark.parametrize('timed', [False, True])
+def test_csv_omits_empty_miss_columns(tmp_path, capsys, timed):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'daily.csv'
-    batch.write_text(HEADER + '2026-09-09,0007,v2,0001,40,33,40,\n', encoding='utf-8')
+    if timed:
+        batch.write_text(TIMED_HEADER + '2026-09-09,0007,v2,0001,40,33,40,,2026-09-09T12:00Z\n',
+                         encoding='utf-8')
+        options = ('--time-column', 'Target Time', '--interval-minutes', '60')
+        covered, total = 'Forecasts covered', 'Total forecasts'
+    else:
+        batch.write_text(HEADER + '2026-09-09,0007,v2,0001,40,33,40,\n', encoding='utf-8')
+        options = ()
+        covered, total = 'Hours covered', 'Total hours'
 
-    assert summarize(batch, output, groups='Operating Date') == 0
+    assert summarize(batch, output, *options, groups='Operating Date') == 0
     assert capsys.readouterr().out.splitlines()[0] == 'Original interval coverage: 100.0% (1/1 forecast) across 1 group.'
     with output.open(encoding='utf-8-sig', newline='') as file:
         header, row = csv.reader(file)
-    assert header == ['Operating Date', 'Hours covered', 'Total hours', 'Coverage (%)',
+    assert header == ['Operating Date', covered, total, 'Coverage (%)',
                       'Below lower limit', 'Above upper limit']
     assert row[:3] == ['2026-09-09', '1', '1']
     assert float(row[3]) == 100
     assert row[4:] == ['0', '0']
+
+
+def test_longest_run_uses_target_order_exact_spacing_and_one_side(tmp_path):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'daily.csv'
+    batch.write_text(
+        TIMED_HEADER +
+        '9/10/2026,0007,v2,000013,1254,1200,1250,,9/10/2026 1:00 PM\n'
+        '2026-09-10,0008,v2,000008,1250,1200,1250,,2026-09-10T13:00Z\n'
+        '2026/09/10,0007,v2,000080,1252,1200,1250,,2026/09/10 08:00\n'
+        '2026-09-10,0007,v2,000100,1196,1200,1250,,2026-09-10T10:00\n'
+        '2026-09-10,0007,v2,000110,1197,1200,1250,,2026-09-10T11:00\n'
+        '2026-09-10,0007,v2,000120,1252,1200,1250,,2026-09-10T12:30\n'
+        '\n'
+        '2026-09-10,0007,v2,000094,1194,1200,1250,,2026-09-10T09:30\n'
+        '2026-09-10,0007,v2,000130,"1,200",1200,1250,,2026-09-10T13:30\n'
+        '2026-09-10,0007,v2,000090,"1,250",1200,1250,,2026-09-10T09:00\n'
+        '2026-09-10,0007,v2,000012,1251,1200,1250,,2026-09-10T12:00\n'
+        '2026-09-10,0007,v2,000083,1253,1200,1250,,2026-09-10T08:30\n'
+        '2026-09-10,0007,v2,000113,1195,1200,1250,,2026-09-10T11:30\n'
+        '2026-09-10,0009,v2,000009,1199,1200,1250,,2026-09-10T13:00\n',
+        encoding='utf-8-sig',
+    )
+
+    assert summarize(batch, output, '--time-column', ' TARGET time ', '--interval-minutes', '30') == 0
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        header, *rows = csv.reader(file)
+
+    assert header == [
+        'Operating Date', 'Feeder ID', 'Model Version', 'Forecasts covered', 'Total forecasts',
+        'Coverage (%)', 'Below lower limit', 'Above upper limit',
+        'Largest miss (MW, negative below, positive above)', 'Largest miss record key (Reading ID)',
+        'Longest miss run (minutes)', 'Run direction', 'First run key (Reading ID)', 'Last run key (Reading ID)',
+    ]
+    # Below-limit hits split into two two-sample runs at the 10:00 to 11:00 gap.
+    # Above-limit hits from noon through 13:00 cover three 30-minute samples.
+    assert rows[0][:5] == ['2026-09-10', '0007', 'v2', '2', '11']
+    assert float(rows[0][5]) == pytest.approx(200 / 11, abs=0.01)
+    assert rows[0][6:] == ['4', '5', '-6', '000094', '90', 'Above upper limit', '000012', '000013']
+    assert rows[1][:5] == ['2026-09-10', '0008', 'v2', '1', '1']
+    assert rows[1][6:] == ['0', '0', '', '', '', '', '', '']
+    assert rows[2][:5] == ['2026-09-10', '0009', 'v2', '0', '1']
+    assert rows[2][6:] == ['1', '0', '-1', '000009', '30', 'Below lower limit', '000009', '000009']
+
+
+@pytest.mark.parametrize(('minutes', 'run'), [
+    ('60', '2 h below | 00001 | 00002'),
+    ('30', '30 min below | 00001 | 00001'),
+])
+def test_markdown_run_tie_uses_earliest_instant_across_utc_offsets(tmp_path, minutes, run):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'daily.md'
+    batch.write_text(
+        TIMED_HEADER +
+        '2026-11-01,0007,v2,00004,45,33,40,,2026-11-01T11:30Z\n'
+        '2026-11-01,0007,v2,00005,44,33,40,,2026-11-01T12:30Z\n'
+        '2026-11-01,0007,v2,00003,33,33,40,,2026-11-01T10:30Z\n'
+        '11/1/2026,0007,v2,00001,32,33,40,,2026-11-01T01:30-07:00\n'
+        '2026/11/01,0007,v2,00002,32,33,40,,2026-11-01T01:30-08:00\n',
+        encoding='utf-8',
+    )
+
+    assert summarize(batch, output, '--format', 'markdown', '--time-column', 'Target Time',
+                     '--interval-minutes', minutes) == 0
+    preamble, table = output.read_text(encoding='utf-8').split('\n| ', 1)
+    assert 'Target Time' in preamble and f'{minutes} minutes' in preamble
+    assert 'Feeder ID = 0007' in preamble and 'Model Version = v2' in preamble
+    assert table.startswith(
+        'Operating Date | Forecasts covered | Below lower limit | Above upper limit | Largest miss (MW) | '
+        'Largest miss record key (Reading ID) | Longest miss run | First run key (Reading ID) | '
+        'Last run key (Reading ID) |\n'
+    )
+    # The repeated local time represents 08:30Z then 09:30Z. The earliest run wins a tie at either interval.
+    assert f'| 2026-11-01 | 1/5 (20.00%) | 2 | 2 | 5 above | 00004 | {run} |' in table
+
+
+@pytest.mark.parametrize(('options', 'problem'), [
+    (('--time-column', 'Target Time'), '--time-column and --interval-minutes must be supplied together'),
+    (('--interval-minutes', '60'), '--time-column and --interval-minutes must be supplied together'),
+    (('--time-column', 'Target Time', '--interval-minutes', '0'),
+     '--interval-minutes must be a positive whole number of minutes'),
+])
+def test_run_options_require_time_and_positive_spacing(tmp_path, capsys, options, problem):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'daily.csv'
+    batch.write_text(TIMED_HEADER + '2026-09-10,0007,v2,0001,41,33,40,,2026-09-10T13:00Z\n',
+                     encoding='utf-8')
+
+    with pytest.raises(SystemExit) as error:
+        summarize(batch, output, *options)
+    assert error.value.code == 2
+    assert problem in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(('time', 'problem', 'fix'), [
+    ('2026-09-10 25:00', 'invalid target time', 'include a clock time'),
+    ('2026-09-10', 'invalid target time', 'include a clock time'),
+    ('2026-09-10T20:00Z', 'duplicate target time', 'keep one row per target time'),
+    ('2026-09-10T21:00', 'mixed local and offset times', 'use offsets for all times'),
+    ('', 'missing value', 'enter a value'),
+])
+def test_invalid_run_time_names_file_line_column_and_fix(tmp_path, capsys, time, problem, fix):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'daily.csv'
+    batch.write_text(
+        TIMED_HEADER +
+        '2026-09-10,0007,v2,0001,41,33,40,,2026-09-10T13:00-07:00\n'
+        '\n'
+        f'2026-09-10,0007,v2,0002,41,33,40,,{time}\n',
+        encoding='utf-8',
+    )
+
+    with pytest.raises(SystemExit) as error:
+        summarize(batch, output, '--time-column', 'Target Time', '--interval-minutes', '60')
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    location = f"{batch}: line 4, column 'target time'"
+    assert location in captured.err
+    message = captured.err.split(location, 1)[1]
+    assert problem in message
+    assert fix in message
+    assert not output.exists()
 
 
 @pytest.mark.parametrize(('row', 'column', 'fix'), [

@@ -1,11 +1,13 @@
 """Describe how often issued intervals contained the observed values."""
 
 from collections import defaultdict
+from datetime import datetime, timedelta
 from decimal import Context, Decimal, DecimalException
 from pathlib import Path
+from typing import Optional
 
 from .cli import _BatchRecord, _BatchRecords, _append_headers, _csv_values, _interval_context, _one_line
-from .report_io import parse_date, parse_timestamp, write_report
+from .report_io import parse_date, parse_target_time, parse_timestamp, write_report
 
 
 def _read_issued_records(batch: Path, numeric_columns: tuple[str, ...], text_columns: tuple[str, ...]) -> _BatchRecords:
@@ -125,11 +127,43 @@ def review_intervals(
     print(*summary, f"Wrote {output}.", sep="\n")
 
 
+def _longest_miss_run(
+    targets: dict[datetime, tuple[str, str]], interval: timedelta,
+) -> tuple[int, str, str, str]:
+    best = (0, "", "", "")
+    previous_time = None
+    previous_direction = "Covered"
+    length = 0
+    first_key = ""
+    for target, (direction, record_key) in sorted(targets.items()):
+        if direction == "Covered":
+            length = 0
+        elif direction == previous_direction and previous_time is not None and target - previous_time == interval:
+            length += 1
+        else:
+            length, first_key = 1, record_key
+        if length > best[0]:
+            best = (length, direction, first_key, record_key)
+        previous_time, previous_direction = target, direction
+    return best
+
+
 def summarize_intervals(
     batch: Path, numeric_columns: tuple[str, str, str], group_by: str, id_column: str, unit: str,
-    *, output: Path, markdown: bool, overwrite: bool,
+    *, output: Path, markdown: bool, overwrite: bool, time_column: Optional[str] = None,
+    interval_minutes: Optional[int] = None,
 ) -> None:
     unit = _unit_label(unit)
+    if (time_column is None) != (interval_minutes is None):
+        raise ValueError("--time-column and --interval-minutes must be supplied together")
+    interval = None
+    if interval_minutes is not None:
+        if interval_minutes <= 0:
+            raise ValueError("--interval-minutes must be a positive whole number of minutes")
+        try:
+            interval = timedelta(minutes=interval_minutes)
+        except OverflowError as error:
+            raise ValueError("--interval-minutes is too large; enter the sampling interval in minutes") from error
     actual, lower, upper = (column.strip().casefold() for column in numeric_columns)
     groups = tuple(column.strip().casefold() for column in group_by.split(","))
     if not all(groups):
@@ -137,13 +171,17 @@ def summarize_intervals(
     if len(set(groups)) != len(groups):
         raise ValueError("--group-by needs distinct columns; list each column once")
     id_name = id_column.strip().casefold()
-    records = _read_issued_records(batch, (actual, lower, upper), (*groups, id_name))
+    time_name = time_column.strip().casefold() if time_column is not None else None
+    text_columns = (*groups, id_name) if time_name is None else (*groups, id_name, time_name)
+    records = _read_issued_records(batch, (actual, lower, upper), text_columns)
 
     labels = [field.strip() for field in records.header]
     indices = {label.casefold(): index for index, label in enumerate(labels)}
     day_index, *group_indices = (indices[name] for name in groups)
     id_index = indices[id_name]
+    time_index = indices[time_name] if time_name is not None else None
     grouped: dict[tuple[str, ...], list[tuple[str, Decimal, str]]] = defaultdict(list)
+    targets_by_group: dict[tuple[str, ...], dict[datetime, tuple[str, str]]] = defaultdict(dict)
     context = _interval_context()
     for record in records.rows:
         try:
@@ -153,7 +191,21 @@ def summarize_intervals(
         _check_limits(record, upper)
         direction, amount = _outside_interval(record, actual, context)
         key = (day, *(record.fields[index] for index in group_indices))
-        grouped[key].append((direction, amount, record.fields[id_index]))
+        record_key = record.fields[id_index]
+        if time_index is not None:
+            try:
+                target = parse_target_time(record.fields[time_index])
+            except ValueError as error:
+                raise ValueError(f"{record.location}, column {time_name!r}: {error}") from error
+            targets = targets_by_group[key]
+            if targets and ((target.tzinfo is None) != (next(iter(targets)).tzinfo is None)):
+                raise ValueError(f"{record.location}, column {time_name!r}: mixed local and offset times in a group; "
+                                 "use offsets for all times in the group or use local times throughout")
+            if target in targets:
+                raise ValueError(f"{record.location}, column {time_name!r}: duplicate target time in a group; "
+                                 "keep one row per target time or add the column that distinguishes the rows to --group-by")
+            targets[target] = (direction, record_key)
+        grouped[key].append((direction, amount, record_key))
 
     group_labels = [labels[day_index], *(labels[index] for index in group_indices)]
     included = list(range(len(group_labels)))
@@ -165,9 +217,13 @@ def summarize_intervals(
                 included.remove(index)
                 shared.append(f"{_one_line(group_labels[index])} = {_one_line(next(iter(values)))}")
 
-    headings = ["Hours covered"] if markdown else ["Hours covered", "Total hours", "Coverage (%)"]
+    covered_label, total_label = ("Hours covered", "Total hours") if interval is None else (
+        "Forecasts covered", "Total forecasts",
+    )
+    headings = [covered_label] if markdown else [covered_label, total_label, "Coverage (%)"]
     headings.extend(("Below lower limit", "Above upper limit"))
     rows = []
+    run_fields = []
     covered_forecasts = 0
     for key, hours in grouped.items():
         total = len(hours)
@@ -181,12 +237,29 @@ def summarize_intervals(
         miss_fields = ["", ""]
         if largest:
             side = "below" if direction == "Below lower limit" else "above"
-            miss_fields = [f"{largest} {side}" if markdown else largest, record_key]
+            signed = largest.copy_negate() if side == "below" else largest
+            miss_fields = [f"{largest} {side}" if markdown else signed, record_key]
         rows.append([*(key[index] for index in included), *coverage_fields, below, above, *miss_fields])
+        if interval is not None and interval_minutes is not None:
+            length, run_direction, first_key, last_key = _longest_miss_run(targets_by_group[key], interval)
+            minutes = length * interval_minutes
+            if not length:
+                run_fields.append([""] * (3 if markdown else 4))
+            elif markdown:
+                duration = f"{minutes // 60} h" if minutes % 60 == 0 else f"{minutes} min"
+                side = run_direction.split()[0].lower()
+                run_fields.append([f"{duration} {side}", first_key, last_key])
+            else:
+                run_fields.append([minutes, run_direction, first_key, last_key])
 
     total_forecasts = len(records.rows)
     if covered_forecasts < total_forecasts:
-        headings.extend((f"Largest miss ({unit})", f"Largest miss record key ({labels[id_index]})"))
+        miss_label = f"Largest miss ({unit})" if markdown else f"Largest miss ({unit}, negative below, positive above)"
+        headings.extend((miss_label, f"Largest miss record key ({labels[id_index]})"))
+        if interval is not None:
+            headings.extend(("Longest miss run",) if markdown else ("Longest miss run (minutes)", "Run direction"))
+            headings.extend((f"First run key ({labels[id_index]})", f"Last run key ({labels[id_index]})"))
+            rows = [row + run for row, run in zip(rows, run_fields)]
     else:
         rows = [row[:-2] for row in rows]
 
@@ -198,8 +271,12 @@ def summarize_intervals(
     actual_label, lower_label, upper_label = (_one_line(labels[indices[name]]) for name in (actual, lower, upper))
     preamble = [summary, f"Source file is {_one_line(batch.name)}. Endpoints count as covered.",
                 f"Columns for actual, lower limit, and upper limit are {actual_label}, {lower_label}, and {upper_label}."]
+    settings = []
+    if time_index is not None:
+        settings.append(f"Sampling interval is {interval_minutes} minutes using {_one_line(labels[time_index])}.")
+        preamble.extend(settings)
     if shared:
         preamble.append("Shared group keys are " + ", ".join(shared) + ".")
     header = _append_headers([group_labels[index] for index in included], headings)
     write_report(output, header, rows, [batch], markdown=markdown, overwrite=overwrite, preamble=preamble)
-    print(summary, f"Wrote {output}.", sep="\n")
+    print(summary, *settings, f"Wrote {output}.", sep="\n")

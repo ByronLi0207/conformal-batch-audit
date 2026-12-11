@@ -47,6 +47,17 @@ def parse_timestamp(value: str) -> str:
                          f"or a date with an optional time ({_DATE_HELP})") from error
 
 
+def parse_target_time(value: str) -> datetime:
+    try:
+        timestamp = parse_timestamp(value)
+        if "T" in timestamp:
+            return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        pass
+    raise ValueError(f"invalid target time {value.strip()!r}; include a clock time such as "
+                     f"2026-10-19T22:00Z or 10/19/2026 3:00 PM")
+
+
 def _markdown_text(value: object) -> str:
     text = escape(str(value), quote=False).replace("\r\n", "\n").replace("\r", "\n")
     for character in "\\`*_[]~|":

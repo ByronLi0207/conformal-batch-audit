@@ -756,25 +756,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         output.add_argument("--details", action="store_true", help="show diagnostics and verification details")
     issued = sub.add_parser("review-intervals", help="describe coverage of the intervals that were issued")
     grouped = sub.add_parser("summarize-intervals", help="summarize issued interval coverage by operating date")
-    for intervals in (issued, grouped):
+    compare = sub.add_parser("compare-intervals", help="compare coverage and width on matching targets from two versions")
+    for intervals in (issued, grouped, compare):
         intervals.add_argument("--batch", type=Path, required=True, action=_StoreOnce, help="CSV of issued intervals")
         intervals.add_argument("--actual-column", default="y", action=_StoreOnce, help="actual value column (default: y)")
         intervals.add_argument("--lower-column", default="lower", action=_StoreOnce, help="lower limit column (default: lower)")
         intervals.add_argument("--upper-column", default="upper", action=_StoreOnce, help="upper limit column (default: upper)")
-    issued.add_argument("--time-column", default="timestamp", action=_StoreOnce,
-                        help="target date or time column (default: timestamp)")
-    issued.add_argument("--model-column", default="model_version", action=_StoreOnce,
-                        help="model version column (default: model_version)")
+    for intervals in (issued, compare):
+        intervals.add_argument("--time-column", default="timestamp", action=_StoreOnce,
+                               help="target date or time column (default: timestamp)")
+        intervals.add_argument("--model-column", default="model_version", action=_StoreOnce,
+                               help="model version column (default: model_version)")
     grouped.add_argument("--group-by", required=True, action=_StoreOnce, metavar="COLUMNS",
                          help="comma-separated group columns, starting with the operating date column")
     grouped.add_argument("--id-column", required=True, action=_StoreOnce, metavar="COLUMN",
-                         help="source record key to report for the largest miss in each group")
-    for intervals in (issued, grouped):
+                         help="source record key for the largest miss and any reported run endpoints")
+    grouped.add_argument("--time-column", action=_StoreOnce, metavar="COLUMN",
+                         help="target time column for miss runs (requires --interval-minutes)")
+    grouped.add_argument("--interval-minutes", type=int, action=_StoreOnce, metavar="MINUTES",
+                         help="positive sampling interval for miss runs (requires --time-column)")
+    compare.add_argument("--feeder-column", default="feeder_id", action=_StoreOnce,
+                         help="feeder key column (default: feeder_id)")
+    compare.add_argument("--coverage", default="0.9", action=_StoreOnce,
+                         help="nominal coverage of the supplied intervals for the report (default: 0.9)")
+    compare.add_argument("--peak-hours", action=_StoreOnce, metavar="HH:MM-HH:MM",
+                         help="local clock range with the start included and end excluded")
+    compare.add_argument("--utc-offset", action=_StoreOnce, metavar="+HH:MM",
+                         help="local UTC offset for filtering offset timestamps, such as --utc-offset=-07:00")
+    for intervals in (issued, grouped, compare):
         intervals.add_argument("--unit", required=True, action=_StoreOnce, help="shared unit for actual and limits, such as MW")
     daily = sub.add_parser("summarize-audits", help="write one row per day from existing audit exports")
     daily.add_argument("--day", nargs=3, action="append", required=True, metavar=("DATE", "JSON", "CSV"),
                        help="batch date, audit JSON, and matching misses CSV; repeat for each day")
-    for handoff in (issued, daily, grouped):
+    for handoff in (issued, daily, grouped, compare):
         handoff.add_argument("--output", type=Path, required=True, action=_StoreOnce, metavar="FILE",
                              help="write the report to this file")
         handoff.add_argument("--format", choices=("csv", "markdown"), default="csv", action=_StoreOnce,
@@ -795,7 +809,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
             summarize_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
                                 args.group_by, args.id_column, args.unit, output=args.output,
-                                markdown=args.format == "markdown", overwrite=args.overwrite_output)
+                                markdown=args.format == "markdown", overwrite=args.overwrite_output,
+                                time_column=args.time_column, interval_minutes=args.interval_minutes)
+            return 0
+        if args.command == "compare-intervals":
+            from .interval_comparison import compare_intervals
+
+            compare_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
+                              args.feeder_column, args.model_column, args.time_column, args.unit,
+                              coverage=args.coverage, peak_hours=args.peak_hours, utc_offset=args.utc_offset,
+                              output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output)
             return 0
         if args.command == "summarize-audits":
             from .daily_report import daily_report

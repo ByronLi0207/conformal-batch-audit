@@ -303,7 +303,71 @@ Shared group keys are feeder\_id = F07, model\_version = da-v2.4.
 
 Put the operating date column first in `--group-by`. Use `YYYY-MM-DD`, `YYYY/MM/DD`, or `M/D/YYYY` for that column. Dates are written as `YYYY-MM-DD`. The other group keys and record keys keep their original values. Groups follow first appearance. If the largest misses tie, the first input row supplies the record key.
 
-Use `--output issued-by-day.csv` without `--format markdown` for Excel. The CSV keeps every group column and puts the unit in the largest miss header. The largest miss value in the CSV is a magnitude. The largest miss fields are blank for a group with full coverage, and both columns are left out if all groups have full coverage. Import keys with leading zeros as text.
+Use `--output issued-by-day.csv` without `--format markdown` for Excel. The CSV keeps every group column. The largest miss is negative below the lower limit and positive above the upper limit. The first group in the example has a largest miss of `-3.4` MW. The largest miss fields are blank for a group with full coverage, and both columns are left out if all groups have full coverage. Import keys with leading zeros as text.
+
+## Find consecutive misses
+
+The example has 672 hourly forecasts for two invented feeders and two versions over seven days. The versions share the same actual load for each feeder and target hour. [Synthetic week](../examples/synthetic-dayahead-week.csv)
+
+Add the target time and sampling interval to the daily summary to locate runs.
+
+```sh
+conformal-batch-audit summarize-intervals --batch examples/synthetic-dayahead-week.csv \
+  --group-by operating_date,feeder_id,model_version --id-column reading_id \
+  --actual-column actual_load_mw --lower-column p05_load_mw --upper-column p95_load_mw \
+  --time-column target_hour_utc --interval-minutes 60 --unit MW \
+  --format markdown --output weekly-runs.md
+```
+
+```text
+Original interval coverage: 97.6% (656/672 forecasts) across 28 groups.
+Sampling interval is 60 minutes using target_hour_utc.
+Wrote weekly-runs.md.
+```
+
+On September 10, the F07 report row gives the four hours above the upper limit.
+
+| operating\_date | feeder\_id | model\_version | Forecasts covered | Below lower limit | Above upper limit | Largest miss (MW) | Largest miss record key (reading\_id) | Longest miss run | First run key (reading\_id) | Last run key (reading\_id) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-09-10 | F07 | da-v2.4 | 20/24 (83.33%) | 0 | 4 | 1.50 above | F07-20260910-2000-da-v2.4 | 4 h above | F07-20260910-1700-da-v2.4 | F07-20260910-2000-da-v2.4 |
+
+Four hourly misses cover four sampling intervals, with target times from 17:00 through 20:00 on UTC-07:00. The report orders targets within each group. A gap, a covered reading, a change of side, or a group boundary ends a run. When runs tie, the earlier target wins. Timestamps need a clock time. Use offsets throughout a group to measure elapsed time across clock changes, or supply local times throughout. Each group needs one row per target time.
+
+Use `--output weekly-runs.csv` without `--format markdown` for Excel. The run length is a number in minutes (240 for the F07 run). The direction and the two original keys have their own columns. Groups with no misses have blank run fields, and the run columns are left out if all groups have full coverage.
+
+For a version change, check coverage and width at the same hours. [Compare two issued versions](#compare-two-issued-versions)
+
+## Compare two issued versions
+
+Use `compare-intervals` with one CSV containing the two versions and the days you want to review. The command matches feeder IDs and target times and compares the original intervals on those paired rows. It counts endpoint hits as covered and takes the mean of upper minus lower in the supplied unit.
+
+```sh
+conformal-batch-audit compare-intervals --batch examples/synthetic-dayahead-week.csv \
+  --time-column target_hour_utc --actual-column actual_load_mw \
+  --lower-column p05_load_mw --upper-column p95_load_mw --unit MW \
+  --peak-hours 16:00-21:00 --utc-offset=-07:00 \
+  --format markdown --output weekly-comparison.md
+```
+
+```text
+Compared 70 paired samples across 2 feeders.
+da-v2.4 covered 88.57% with mean width 3.96 MW. da-v2.5 covered 98.57% with mean width 5.84 MW.
+Source file is synthetic-dayahead-week.csv. Nominal coverage is 90%. Endpoints count as covered.
+Columns for feeder, model version, target time, actual, lower limit, and upper limit are feeder_id, model_version, target_hour_utc, actual_load_mw, p05_load_mw, p95_load_mw.
+Included peak hours from 16:00 to 21:00 on UTC-07:00. The end time is excluded.
+Wrote weekly-comparison.md.
+```
+
+| Feeder ID | Model version | Paired samples | Coverage | Mean width (MW) |
+| --- | --- | --- | --- | --- |
+| F07 | da-v2.4 | 35 | 29/35 (82.86%) | 4.21 |
+| F07 | da-v2.5 | 35 | 34/35 (97.14%) | 6.96 |
+| F12 | da-v2.4 | 35 | 33/35 (94.29%) | 3.71 |
+| F12 | da-v2.5 | 35 | 35/35 (100.00%) | 4.72 |
+
+Use `--feeder-column`, `--model-column`, and `--time-column` to select headers. The defaults are `feeder_id`, `model_version`, and `timestamp`. Give each feeder, target time, and version one row. The actual load must agree within each pair. The report counts excluded forecasts when a matching version is missing. Use `--coverage` to label other nominal levels.
+
+Omit both peak options to include all hours. For timestamps with offsets, pass the local fixed offset with the peak range. For local timestamps, pass just the range. The start is included and the end is excluded, so the example includes the five whole hours from 16:00 through 20:00. A range such as `22:00-02:00` wraps past midnight. Supply a consistent offset for the review dates or use an export with local target times for the peak filter. Use `--output weekly-comparison.csv` without `--format markdown` for Excel.
 
 ## Summarize daily audits
 
