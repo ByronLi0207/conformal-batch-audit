@@ -57,10 +57,8 @@ Select a task for the full example and its output.
 | [Set a score cutoff rank](docs/details.md#save-a-plan-for-score-files) | `conformal-batch-audit plan --n-calibration 39 --rank 36 --batch-size 40` |
 | [Review issued intervals](docs/details.md#review-issued-intervals) | `conformal-batch-audit review-intervals --batch examples/synthetic-dayahead.csv --actual-column actual_load_mw --lower-column p05_load_mw --upper-column p95_load_mw --time-column target_hour_utc --unit MW --output issued-review.csv` |
 | [Summarize issued intervals by day](docs/details.md#summarize-issued-intervals-by-day) | `conformal-batch-audit summarize-intervals --batch examples/synthetic-dayahead-two-days.csv --group-by operating_date,feeder_id,model_version --id-column reading_id --actual-column actual_load_mw --lower-column p05_load_mw --upper-column p95_load_mw --unit MW --format markdown --output issued-by-day.md` |
-| [Summarize daily audits](docs/details.md#summarize-daily-audits) | `conformal-batch-audit plan --intervals --closed --coverage 0.9 --n-calibration 168 --batch-size 24 --windows 4,7 > isne-plan.json` |
+| [Summarize daily audits](docs/details.md#summarize-daily-audits) | Run `audit` for each day with `--misses-output`, then `conformal-batch-audit summarize-audits` (steps in the guide) |
 | [Audit real demand forecasts](docs/case-isne.md) | `conformal-batch-audit plan --intervals --closed --coverage 0.9 --n-calibration 168 --batch-size 24 --windows 4,7 > isne-case-plan.json && conformal-batch-audit audit --plan isne-case-plan.json --calibration examples/isne-calibration.csv --batch examples/isne-batch.csv --misses-output isne-case-misses.csv` |
-
-For the daily summary, run the plan above, then run the audit (which exits with code 1 for this example) and summary commands in the linked example.
 
 The [usage guide](docs/details.md) lists all commands with example output.
 
