@@ -337,6 +337,30 @@ def test_signoff_can_dispatch_a_complete_outage_and_leaves_roster_intact(tmp_pat
         ]
 
 
+@pytest.mark.parametrize(('present_version', 'missing_counts', 'result'), [
+    ('r3.1', '1 missing one version, 0 missing both versions', 'Missing new forecast'),
+    ('r3.2', '1 missing one version, 0 missing both versions', 'Missing old forecast'),
+    ('trial', '0 missing one version, 1 missing both versions', 'Missing both forecasts'),
+], ids=['old-only', 'new-only', 'other-version-only'])
+def test_signoff_with_roster_reports_versions_absent_from_export(
+        tmp_path, capsys, present_version, missing_counts, result):
+    batch, roster, output = (tmp_path / name for name in ('week.csv', 'roster.csv', 'dispatch.csv'))
+    batch.write_text(SIGNOFF_HEADER + f'F07,{present_version},2026-09-11T16:00,12,8,14,,0001\n',
+                     encoding='utf-8-sig')
+    roster.write_text('Feeder ID,Target Hour\nF07,2026-09-11T16:00\n', encoding='utf-8-sig')
+
+    assert compare(batch, output, '--old-version', 'r3.1', '--new-version', 'r3.2',
+                   '--id-column', 'Forecast ID', '--roster', str(roster)) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0] == f'Expected 1 feeder target. 0 paired, {missing_counts}.'
+    assert 'Overall has no pairs for coverage or mean width.' in printed
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        row, = csv.DictReader(file)
+    assert row['Result'] == result
+    assert row.get('Old forecast key') == ('0001' if present_version == 'r3.1' else None)
+    assert row.get('New forecast key') == ('0001' if present_version == 'r3.2' else None)
+
+
 def test_signoff_with_no_exceptions_exports_a_header_only_csv(tmp_path, capsys):
     batch, output = tmp_path / 'week.csv', tmp_path / 'dispatch.csv'
     batch.write_text(SIGNOFF_HEADER + 'F07,old,2026-09-11T16:00,12,8,12,,O1\n'

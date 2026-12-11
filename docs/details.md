@@ -457,7 +457,7 @@ Wrote peak-signoff.csv.
 
 Coverage and width use the same paired targets in both versions. The peak includes the start and excludes the end on the specified local clock. Forecasts outside the selected roster stay out of the sign-off counts.
 
-Copy both version names exactly from the forecast CSV, including capitalization. The command checks for both names across the full file, including rows outside peak hours or the roster. With a roster and a forecast CSV that contains only a header, the command reports both forecasts missing for each selected target.
+Use the exact capitalization of any version names in the forecast CSV. The command checks the full file, including rows outside peak hours or the roster, and suggests a correction if a requested name matches apart from capitalization. With a roster, a version with no rows is counted as missing for every selected target. If neither version has rows, including when the CSV contains only a header, both forecasts are counted as missing. Without a roster, both versions must appear in the CSV.
 
 The CSV keeps the original forecast keys. It lists missing forecasts and targets covered by the old version that fall outside the new interval. Missing forecasts come first. New misses are ordered by distance outside the interval, largest first. In Excel, import keys with leading zeros as text. If there is nothing to follow up on, the CSV contains only the header.
 

@@ -277,17 +277,19 @@ def compare_intervals(
         pair[version] = record
 
     if signoff_versions is not None and available_versions:
-        missing = [(option, name) for option, name in zip(("--old-version", "--new-version"), signoff_versions)
-                   if name not in available_versions]
-        if missing:
-            available = sorted(available_versions)
-            messages = []
-            for option, name in missing:
-                message = f"{option} {name!r} matches no rows."
-                matches = [repr(version) for version in available if version.casefold() == name.casefold()]
-                if matches:
-                    message += f" Did you mean {' or '.join(matches)}?"
-                messages.append(message)
+        available = sorted(available_versions)
+        messages = []
+        for option, name in zip(("--old-version", "--new-version"), signoff_versions):
+            if name in available_versions:
+                continue
+            matches = [repr(version) for version in available if version.casefold() == name.casefold()]
+            if roster is not None and not matches:
+                continue
+            message = f"{option} {name!r} matches no rows."
+            if matches:
+                message += f" Did you mean {' or '.join(matches)}?"
+            messages.append(message)
+        if messages:
             raise ValueError(f"{batch}, column {labels[model_index]!r}: {' '.join(messages)} "
                              f"Available versions are {', '.join(map(repr, available))}. "
                              "Use the exact version names from the CSV.")
