@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Compare the number and positions of misses in a batch of split-conformal predictions.">
     <title>conformal-batch-audit</title>
+    <link rel="icon" href="favicon.png" type="image/png">
     <link rel="stylesheet" href="article.css">
     <link rel="stylesheet" href="styles.css">
     <script src="audit-data.js" defer></script>
@@ -49,7 +50,7 @@
             <summary>Use your own batch</summary>
             <form id="batch-input">
                 <label for="batch-flags">Ordered miss flags</label>
-                <p class="edit-hint" id="batch-flags-help">Enter 40 flags in prediction order. Use 0 for covered and 1 for a miss. Separate flags with commas, spaces, or line breaks, or paste 40 digits together. Use the cutoff and test settings shown below.</p>
+                <p class="edit-hint" id="batch-flags-help">Enter 40 flags in prediction order. Use 0 for covered and 1 for a miss. Paste all 40 digits together or separate digits or groups with commas, spaces, or line breaks. Use the cutoff and test settings shown below.</p>
                 <textarea id="batch-flags" rows="4" cols="26" aria-describedby="batch-flags-help batch-input-status"></textarea>
                 <div><button type="submit">Check this batch</button></div>
                 <p class="readout" id="batch-input-status" role="status"></p>

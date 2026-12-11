@@ -192,15 +192,15 @@
     });
     byId("batch-input").addEventListener("submit", event => {
         event.preventDefault();
-        const input = batchFlags.value.trim();
-        const flags = /^[01]+$/.test(input) ? Array.from(input) : input.split(/\s*,\s*|\s+/);
-        if (flags.length !== batch_size || flags.some(flag => flag !== "0" && flag !== "1")) {
+        const groups = batchFlags.value.trim().split(/\s*,\s*|\s+/);
+        const flags = groups.join("");
+        if (flags.length !== batch_size || groups.some(group => !/^[01]+$/.test(group))) {
             batchFlags.setAttribute("aria-invalid", "true");
             batchInputStatus.textContent = `Enter exactly ${batch_size} flags, each 0 or 1.`;
             return;
         }
         batchFlags.removeAttribute("aria-invalid");
-        bits = flags.map(Number);
+        bits = Array.from(flags, Number);
         position.value = 1;
         render();
         batchInputStatus.textContent = "Batch loaded.";

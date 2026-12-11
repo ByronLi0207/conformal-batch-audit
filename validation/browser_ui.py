@@ -9,8 +9,22 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright
 
 
+def check_favicon(page) -> None:
+    icon = page.locator('head link[rel~="icon"][href]')
+    assert icon.count() == 1, "Expected one favicon link."
+    assert icon.evaluate(
+        """async link => {
+            const image = new Image();
+            image.src = link.href;
+            await image.decode();
+            return image.naturalWidth > 0;
+        }"""
+    )
+
+
 def check_pasted_batch(page) -> None:
     flags = [int(position in (4, 13, 14, 15, 16, 17)) for position in range(1, 41)]
+    digits = "".join(map(str, flags))
     with TemporaryDirectory() as workspace:
         calibration = Path(workspace) / "calibration.csv"
         batch = Path(workspace) / "batch.csv"
@@ -31,18 +45,28 @@ def check_pasted_batch(page) -> None:
     apply = page.get_by_role("button", name="Check this batch")
     result = page.locator("#result")
     before = result.inner_text()
-    for invalid in ("0,1", ",".join(["0"] * 39 + ["2"])):
+    for invalid in ("0,1", digits[:-1] + "2", digits[:10] + ",," + digits[10:]):
         field.fill(invalid)
         apply.click()
         assert field.get_attribute("aria-invalid") == "true"
         assert page.locator("#batch-input-status").inner_text() == "Enter exactly 40 flags, each 0 or 1."
         assert result.inner_text() == before
 
-    blocks = [",".join(map(str, flags[start:start + 10])) for start in range(0, 40, 10)]
-    for pasted in ("\n".join(blocks), "".join(map(str, flags))):
+    blocks = [digits[start:start + 10] for start in range(0, 40, 10)]
+    for pasted in (
+        "\n".join(",".join(block) for block in blocks),
+        digits,
+        " ".join(digits),
+        " ".join(blocks),
+        ",".join(blocks),
+        "\n".join(blocks),
+        f"{blocks[0]}, {blocks[1]}\n{blocks[2]}\t{blocks[3]}",
+    ):
+        page.locator("#batch-preset").select_option("clustered")
         field.fill(pasted)
         apply.click()
-        assert field.get_attribute("aria-invalid") is None
+        assert field.get_attribute("aria-invalid") is None, repr(pasted)
+        assert page.locator("#batch-input-status").inner_text() == "Batch loaded."
         assert page.locator("#batch-preset").input_value() == "custom"
         exact = report["p_values"]["product"]["exact"]
         assert page.locator("#p-product").get_attribute("title") == f"Exact fraction {exact}"
@@ -100,8 +124,9 @@ def main() -> None:
             )
             assert scroll <= client, (width, scroll, client)
         assert not errors, errors
+        check_favicon(page)
         browser.close()
-    print("Browser UI: presets, point editing, pasted batch CLI parity and narrow layouts passed.")
+    print("Browser UI: presets, point editing, pasted batch CLI parity, narrow layouts and favicon passed.")
 
 
 if __name__ == "__main__":
