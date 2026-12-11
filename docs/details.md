@@ -99,6 +99,7 @@ For headers such as `actual`, `lower_90`, and `upper_90`, add `--actual-column a
 
 See the [real demand forecast audit](case-isne.md) for a complete example with hourly data.
 Another worked case checks [score files from a river flow forecast](case-potomac.md).
+A third case checks [monthly carbon dioxide forecasts](case-maunaloa.md).
 
 ## Save a plan for score files
 
