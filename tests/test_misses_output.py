@@ -95,18 +95,23 @@ def test_randomized_export_uses_same_misses_as_json_at_cutoff(
     assert [(Fraction(row["calibrated_upper"]), Fraction(row["actual_y"])) for row in records] == [(10, 10)] * 12
 
 
-def test_interval_export_keeps_precision_in_calibrated_bounds(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize("tie_flags", [(), ("--closed",)], ids=["randomized", "closed"])
+def test_interval_report_and_export_keep_precision_near_the_cutoff(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tie_flags: tuple[str, ...],
 ) -> None:
     calibration, batch, output = (tmp_path / name for name in ("cal.csv", "batch.csv", "misses.csv"))
     calibration.write_text("y,lower,upper\n1.00000000000000000000000000001,0,0.7\n"
                            "0.5,0,1\n2,0,1\n3,0,1\n", encoding="utf-8")
     batch.write_text("y,lower,upper\n1,0,0.7\n-0.30000000000000000000000000002,0,1\n"
                      "1,0,1\n1.30000000000000000000000000002,0,1\n", encoding="utf-8")
-    command = ["check", "--intervals", "--closed", "--coverage", "0.4", "--windows", "2",
-               "--calibration", str(calibration), "--batch", str(batch), "--misses-output", str(output)]
+    command = ["check", "--intervals", "--coverage", "0.4", "--windows", "2",
+               "--calibration", str(calibration), "--batch", str(batch),
+               "--json", "--misses-output", str(output), *tie_flags]
     assert main(command) == 0
-    assert "Batch: 2/4 missed" in capsys.readouterr().out
+    report = json.loads(capsys.readouterr().out)
+    assert report["threshold"] == "0.30000000000000000000000000001"
+    assert report["miss_positions"] == [2, 4]
+    assert report["tie_seed_used"] is None
     with output.open(encoding="utf-8", newline="") as file:
         records = list(csv.DictReader(file))
     expected = Fraction("1.00000000000000000000000000001")

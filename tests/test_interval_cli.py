@@ -74,22 +74,6 @@ def test_interval_audit_matches_containment_and_rank_enumeration(
     assert Fraction(report["p_values"]["scan"]["exact"]) == scan_tail
 
 
-def test_interval_scores_keep_decimal_differences_near_the_cutoff(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str],
-) -> None:
-    cal_path, batch_path = tmp_path / "cal.csv", tmp_path / "batch.csv"
-    cal_path.write_text("y,lower,upper\n1.00000000000000000000000000001,0,0.7\n"
-                        "0.5,0,1\n2,0,1\n3,0,1\n", encoding="utf-8")
-    batch_path.write_text("y,lower,upper\n1,0,0.7\n-0.30000000000000000000000000002,0,1\n"
-                          "1,0,1\n1.30000000000000000000000000002,0,1\n", encoding="utf-8")
-
-    assert main(interval_command(cal_path, batch_path)) == 0
-    report = json.loads(capsys.readouterr().out)
-    assert report["threshold"] == "0.30000000000000000000000000001"
-    assert report["miss_positions"] == [2, 4]
-    assert report["tie_seed_used"] is None
-
-
 @pytest.mark.parametrize(
     "tie_options,tie_mode,misses",
     [("--closed", "closed", []), ("--tie-seed 0x14", "replay", [12])],

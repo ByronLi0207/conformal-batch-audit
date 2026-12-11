@@ -7,7 +7,6 @@ import json
 from math import comb, sqrt
 from pathlib import Path
 import random
-from typing import Iterable
 
 from conformal_batch_audit import AuditPlan, ExactAudit
 
@@ -83,10 +82,11 @@ class Decisions:
 
 
 class PairedResults:
-    def __init__(self) -> None:
-        self.hits = [0] * len(METHODS)
-        self.product_only = [0] * len(METHODS)
-        self.reference_only = [0] * len(METHODS)
+    def __init__(self, methods: tuple[str, ...] = METHODS) -> None:
+        self.methods = methods
+        self.hits = [0] * len(methods)
+        self.product_only = [0] * len(methods)
+        self.reference_only = [0] * len(methods)
 
     def record(self, chances: tuple[float, ...], u: float) -> None:
         product_reject = u < chances[0]
@@ -97,20 +97,20 @@ class PairedResults:
             self.reference_only[j] += reject and not product_reject
 
     def summaries(
-        self, design: dict, n: int, methods: Iterable[str] = METHODS,
+        self, design: dict, n: int, *, comparator: str = "baseline",
     ) -> tuple[list[dict], list[dict]]:
         power, deltas = [], []
-        for j, method in enumerate(methods):
+        for j, method in enumerate(self.methods):
             rate = self.hits[j] / n
             power.append({**design, "method": method, "rejects": self.hits[j],
                           "rate": rate, "mcse": sqrt(rate * (1 - rate) / n)})
             if j:
                 positive, negative = self.product_only[j], self.reference_only[j]
                 delta = (positive - negative) / n
-                assert (self.hits[0] - self.hits[j]) / n == delta
+                assert self.hits[0] - self.hits[j] == positive - negative
                 se = sqrt(max(0.0, (positive + negative) / n - delta * delta) / (n - 1))
-                deltas.append({**design, "baseline": method, "product_only": positive,
-                               "baseline_only": negative, "difference": delta, "mcse": se,
+                deltas.append({**design, comparator: method, "product_only": positive,
+                               f"{comparator}_only": negative, "difference": delta, "mcse": se,
                                "mc_lower": delta - 1.96 * se, "mc_upper": delta + 1.96 * se})
         return power, deltas
 

@@ -1,3 +1,0 @@
-count-mass: 41 cells, max absolute difference 7.49e-16
-iid-upper: 41 cells, max absolute difference 6.11e-16
-local-upper: 533 cells, max absolute difference 3.33e-16

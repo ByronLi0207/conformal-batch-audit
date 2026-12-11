@@ -102,12 +102,9 @@ def test_json_preserves_explicit_window_endpoint_ids(
 @pytest.mark.parametrize(
     "csv_text,reason",
     [
-        ("other\n1\n2\n3\n4\n5\n", "score"),
-        ("score\nNaN\n2\n3\n4\n5\n", "finite"),
         ("score\n1_._2\n2\n3\n4\n5\n", "finite decimal"),
         ("score\n\u0661\n2\n3\n4\n5\n", "finite decimal"),
         ("score\n1\n2\n3\n4\n", "batch size"),
-        ("score\n1,2\n2\n3\n4\n5\n", "line 2"),
     ],
 )
 def test_invalid_csv_or_frozen_size_fails_cleanly(

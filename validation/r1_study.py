@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import lru_cache
 from io import StringIO
@@ -13,7 +12,7 @@ from pathlib import Path
 import random
 
 from conformal_batch_audit import AuditPlan, ExactAudit
-from study import Decisions, METHODS, bit_pattern, popcount
+from study import Decisions, METHODS, PairedResults, bit_pattern, popcount
 
 HERE = Path(__file__).resolve().parent
 COMPETITORS = METHODS + ("longest_run",)
@@ -131,39 +130,10 @@ class StudyDecisions:
         self.core.by_features.cache_clear()
 
 
-@dataclass
-class Rejections:
-    hits: list[int] = field(default_factory=lambda: [0] * len(COMPETITORS))
-    product_only: list[int] = field(default_factory=lambda: [0] * len(COMPETITORS))
-    comparator_only: list[int] = field(default_factory=lambda: [0] * len(COMPETITORS))
-
-    def record(self, flags: tuple[bool, ...]) -> None:
-        for i, flag in enumerate(flags):
-            self.hits[i] += flag
-            self.product_only[i] += flags[0] and not flag
-            self.comparator_only[i] += flag and not flags[0]
-
-    def summarize(self, context: dict, reps: int) -> tuple[list[dict], list[dict]]:
-        power, paired = [], []
-        for i, method in enumerate(COMPETITORS):
-            rate = self.hits[i] / reps
-            power.append({**context, "method": method, "rejects": self.hits[i], "rate": rate,
-                          "mcse": sqrt(rate * (1 - rate) / reps)})
-            if i:
-                up, down = self.product_only[i], self.comparator_only[i]
-                delta = (up - down) / reps
-                assert up - down == self.hits[0] - self.hits[i]
-                se = sqrt(max(0.0, (up + down) / reps - delta * delta) / (reps - 1))
-                paired.append({**context, "comparator": method, "product_only": up,
-                               "comparator_only": down, "difference": delta, "mcse": se,
-                               "mc_lower": delta - 1.96 * se, "mc_upper": delta + 1.96 * se})
-        return power, paired
-
-
-def record(results: dict[str, Rejections], decision: StudyDecisions, bits: int, u: float) -> None:
+def record(results: dict[str, PairedResults], decision: StudyDecisions, bits: int, u: float) -> None:
     fixed, chances = decision.by_pattern(bits)
-    results["operational"].record(fixed)
-    results["size_matched"].record(tuple(u < chance for chance in chances))
+    results["operational"].record(fixed, 0.5)
+    results["size_matched"].record(chances, u)
 
 
 def simulate_design(
@@ -173,7 +143,7 @@ def simulate_design(
     audit = ExactAudit(AuditPlan(n, rank, m, tuple(specification["windows"])))
     decision = StudyDecisions(audit, alpha)
     rng = random.Random(specification["seed"])
-    results = {case["id"]: {mode: Rejections() for mode in MODES} for case in scenarios}
+    results = {case["id"]: {mode: PairedResults(COMPETITORS) for mode in MODES} for case in scenarios}
     backgrounds = sorted({case["background"] for case in scenarios})
     widths = sorted({case["width"] for case in scenarios if case["width"]})
     shifts = sorted({(case["background"], case["burst"]) for case in scenarios if case["width"]})
@@ -204,7 +174,7 @@ def simulate_design(
                 assert stats.hits[2] == results["null"][mode].hits[2]
             context = {"design": specification["id"], "scenario": case["id"],
                        "mode": mode, "replicates": reps}
-            rows, diffs = stats.summarize(context, reps)
+            rows, diffs = stats.summaries(context, reps, comparator="comparator")
             power.extend(rows)
             paired.extend(diffs)
     exact_sizes = {"operational": decision.operational_size,
@@ -230,7 +200,7 @@ def replay_reference(design: dict) -> tuple[list[dict], list[dict]]:
     audit = ExactAudit(AuditPlan(n, rank, m, tuple(settings["windows"])))
     decision = StudyDecisions(audit, Fraction(settings["alpha"]))
     rng = random.Random(design["seed"])
-    results = {mode: Rejections() for mode in MODES}
+    results = {mode: PairedResults(COMPETITORS) for mode in MODES}
     reps = design["replicates"]
     for _ in range(reps):
         cutoff = rng.betavariate(rank, n + 1 - rank)
@@ -247,7 +217,7 @@ def replay_reference(design: dict) -> tuple[list[dict], list[dict]]:
     for mode in MODES:
         context = {"design": "reference_replay", "scenario": "pure_clustering",
                    "mode": mode, "replicates": reps}
-        rows, diffs = results[mode].summarize(context, reps)
+        rows, diffs = results[mode].summaries(context, reps, comparator="comparator")
         power.extend(rows)
         paired.extend(diffs)
     # The original artifact is independent evidence for the shared stream.
