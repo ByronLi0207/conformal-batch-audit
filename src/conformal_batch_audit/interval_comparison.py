@@ -245,6 +245,7 @@ def compare_intervals(
     feeder_index, model_index, time_index = (indices[name] for name in (feeder_name, model_name, time_name))
 
     versions: dict[str, None] = dict.fromkeys(signoff_versions or ())
+    available_versions: set[str] = set()
     pairs: _Pairs = defaultdict(dict)
     uses_offsets = None
     ignored_rows = 0
@@ -254,9 +255,11 @@ def compare_intervals(
             if key != key.strip():
                 raise ValueError(f"{record.location}, column {name!r}: remove leading and trailing whitespace "
                                  f"from {key!r} and rerun the comparison")
-        if signoff_versions is not None and version not in versions:
-            ignored_rows += 1
-            continue
+        if signoff_versions is not None:
+            available_versions.add(version)
+            if version not in versions:
+                ignored_rows += 1
+                continue
         time_location = f"{record.location}, column {time_name!r}"
         target = _comparison_time(raw_time, time_location, uses_offsets)
         uses_offsets = target.tzinfo is not None
@@ -273,6 +276,21 @@ def compare_intervals(
                              f"(first at {pair[version].location}); keep one issued interval per feeder, target and version")
         pair[version] = record
 
+    if signoff_versions is not None and available_versions:
+        missing = [(option, name) for option, name in zip(("--old-version", "--new-version"), signoff_versions)
+                   if name not in available_versions]
+        if missing:
+            available = sorted(available_versions)
+            messages = []
+            for option, name in missing:
+                message = f"{option} {name!r} matches no rows."
+                matches = [repr(version) for version in available if version.casefold() == name.casefold()]
+                if matches:
+                    message += f" Did you mean {' or '.join(matches)}?"
+                messages.append(message)
+            raise ValueError(f"{batch}, column {labels[model_index]!r}: {' '.join(messages)} "
+                             f"Available versions are {', '.join(map(repr, available))}. "
+                             "Use the exact version names from the CSV.")
     if len(versions) != 2:
         raise ValueError(f"{records.rows[0].location}, column {model_name!r}: expected two model versions; "
                          "include both versions in the same CSV")

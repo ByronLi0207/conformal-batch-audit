@@ -297,7 +297,8 @@ def test_signoff_joins_the_roster_and_sorts_only_dispatch_rows(tmp_path, capsys)
 def test_signoff_without_roster_reports_only_observed_targets_in_markdown(tmp_path):
     batch, output = tmp_path / 'week.csv', tmp_path / 'dispatch.md'
     batch.write_text(SIGNOFF_HEADER + 'F|07,new,9/11/2026 11:00 PM,12,8,14,,N1\n'
-                     'F|07,new,2026-09-12T01:00,12,8,14,,Outside\n', encoding='utf-8')
+                     'F|07,new,2026-09-12T01:00,12,8,14,,Outside\n'
+                     'F|07,old,2026-09-12T01:00,12,8,14,,OldOutside\n', encoding='utf-8')
     assert compare(batch, output, *SIGNOFF_OPTIONS, '--peak-hours', '22:00-01:00',
                    '--coverage', '0.8', '--format', 'markdown') == 0
     text = output.read_text(encoding='utf-8')
@@ -358,7 +359,8 @@ def test_signoff_with_no_exceptions_exports_a_header_only_csv(tmp_path, capsys):
 def test_signoff_roster_errors_name_the_source_and_leave_the_output_intact(tmp_path, capsys,
                                                                         roster_text, line, column, fix):
     batch, roster, output = (tmp_path / name for name in ('week.csv', 'roster.csv', 'dispatch.csv'))
-    batch.write_text(SIGNOFF_HEADER + 'F07,old,2026-09-12T00:00Z,12,8,12,,O1\n', encoding='utf-8')
+    batch.write_text(SIGNOFF_HEADER + 'F07,old,2026-09-12T00:00Z,12,8,12,,O1\n'
+                     'F07,new,2026-09-12T00:00Z,12,8,14,,N1\n', encoding='utf-8')
     roster.write_text(roster_text, encoding='utf-8-sig')
     output.write_text('Prior report\n', encoding='utf-8')
 
@@ -381,9 +383,40 @@ def test_signoff_roster_errors_name_the_source_and_leave_the_output_intact(tmp_p
 ])
 def test_signoff_option_errors_are_actionable(tmp_path, capsys, options, message):
     batch, output = tmp_path / 'week.csv', tmp_path / 'dispatch.csv'
-    batch.write_text(SIGNOFF_HEADER + 'F07,old,2026-09-11T16:00,12,8,12,,O1\n', encoding='utf-8')
+    batch.write_text(SIGNOFF_HEADER + 'F07,old,2026-09-11T16:00,12,8,12,,O1\n'
+                     'F07,new,2026-09-11T16:00,12,8,14,,N1\n', encoding='utf-8')
     with pytest.raises(SystemExit) as error:
         compare(batch, output, *options)
     assert error.value.code == 2
     assert message in capsys.readouterr().err
     assert not output.exists()
+
+
+@pytest.mark.parametrize(('old', 'new', 'with_roster', 'messages'), [
+    ('v1', 'V2', True, ("--new-version 'V2' matches no rows.", "Did you mean 'v2'?")),
+    ('v1', 'v3', False, ("--new-version 'v3' matches no rows.",)),
+    ('v0', 'V3', False, ("--old-version 'v0' matches no rows.", "--new-version 'V3' matches no rows.")),
+], ids=['case-mismatch', 'typo', 'both-missing'])
+def test_signoff_rejects_versions_absent_from_the_forecast_csv(tmp_path, capsys, old, new, with_roster, messages):
+    batch, roster, output = (tmp_path / name for name in ('week.csv', 'roster.csv', 'dispatch.csv'))
+    batch.write_text(SIGNOFF_HEADER + 'F07,v2,2026-09-11T16:00,12,8,14,,N1\n'
+                     'F07,v1,2026-09-11T16:00,12,8,14,,O1\n', encoding='utf-8-sig')
+    options = ['--old-version', old, '--new-version', new, '--id-column', 'Forecast ID']
+    if with_roster:
+        roster.write_text('Feeder ID,Target Hour\nF07,2026-09-11T16:00\n', encoding='utf-8-sig')
+        options.extend(('--roster', str(roster), '--overwrite-output'))
+        output.write_text('Prior report\n', encoding='utf-8')
+
+    with pytest.raises(SystemExit) as error:
+        compare(batch, output, *options)
+    assert error.value.code == 2
+    result = capsys.readouterr()
+    assert not result.out
+    assert f"{batch}, column 'Model Version'" in result.err
+    assert "Available versions are 'v1', 'v2'." in result.err
+    for message in messages:
+        assert message in result.err
+    if with_roster:
+        assert output.read_text(encoding='utf-8') == 'Prior report\n'
+    else:
+        assert not output.exists()
