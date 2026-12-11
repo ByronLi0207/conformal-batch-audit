@@ -54,10 +54,49 @@ def _peak_settings(peak_hours: Optional[str], utc_offset: Optional[str]) -> tupl
     return start, end, -minutes if sign == "-" else minutes
 
 
+def _pair_details(
+    pairs: dict[tuple[str, datetime], dict[str, _BatchRecord]], versions: list[str], id_index: int,
+    unpaired: int,
+) -> tuple[list[str], list[list[str]]]:
+    header = ["Feeder ID", "Target time"]
+    key_columns = [any(version in pair for pair in pairs.values()) for version in versions]
+    for number, (version, has_keys) in enumerate(zip(versions, key_columns), start=1):
+        if has_keys:
+            header.append(f"Forecast key {number}")
+        header.append(f"Result for {version}")
+    if unpaired:
+        header.append("Missing version")
+
+    rows = []
+    for (feeder, target), pair in sorted(pairs.items()):
+        row = [feeder, target.isoformat().replace("+00:00", "Z")]
+        missing_version = ""
+        for version, has_keys in zip(versions, key_columns):
+            record = pair.get(version)
+            if has_keys:
+                row.append(record.fields[id_index] if record is not None else "")
+            if record is None:
+                result = "No forecast"
+                missing_version = version
+            else:
+                value, low, high = record.values
+                if value < low:
+                    result = "Below lower limit"
+                elif value > high:
+                    result = "Above upper limit"
+                else:
+                    result = "Covered"
+            row.append(result)
+        if unpaired:
+            row.append(missing_version)
+        rows.append(row)
+    return header, rows
+
+
 def compare_intervals(
     batch: Path, numeric_columns: tuple[str, str, str], feeder_column: str, model_column: str,
     time_column: str, unit: str, *, coverage: str, peak_hours: Optional[str], utc_offset: Optional[str],
-    output: Path, markdown: bool, overwrite: bool,
+    output: Path, markdown: bool, overwrite: bool, id_column: Optional[str] = None,
 ) -> None:
     unit = _unit_label(unit)
     nominal = float(parse_coverage(coverage)) * 100
@@ -67,7 +106,13 @@ def compare_intervals(
                                          for column in (feeder_column, model_column, time_column))
     if len({actual, lower, upper, feeder_name, model_name, time_name}) != 6:
         raise ValueError("select distinct columns for feeder, model version, target time, actual and both limits")
-    records = _read_issued_records(batch, (actual, lower, upper), (feeder_name, model_name, time_name))
+    id_name = id_column.strip().casefold() if id_column is not None else None
+    if id_name == "":
+        raise ValueError("--id-column needs a nonempty forecast key column from the CSV header")
+    text_columns = (feeder_name, model_name, time_name)
+    if id_name is not None:
+        text_columns += (id_name,)
+    records = _read_issued_records(batch, (actual, lower, upper), text_columns)
     labels = [field.strip() for field in records.header]
     indices = {label.casefold(): index for index, label in enumerate(labels)}
     feeder_index, model_index, time_index = (indices[name] for name in (feeder_name, model_name, time_name))
@@ -126,6 +171,8 @@ def compare_intervals(
         if first.values[0] != second.values[0]:
             raise ValueError(f"{second.location}, column {actual!r}: the actual value differs from the matching "
                              f"row at {first.location}; correct the actual value or target time")
+        if id_name is not None:
+            continue
         for version, record in pair.items():
             value, low, high = record.values
             try:
@@ -137,21 +184,28 @@ def compare_intervals(
                 raise ValueError(f"{record.location}, column {upper!r}: interval widths exceed the exact decimal range; "
                                  "rescale the actual and both limits to a shared unit") from error
 
-    if not grouped:
-        raise ValueError(f"{records.rows[0].location}, column {time_name!r}: no matching feeder and target pairs; "
-                         "check that both versions share target times and any selected peak hours")
-
-    n = next(iter(overall.values())).count
-    sample_label = "sample" if n == 1 else "samples"
-    feeder_label = "feeder" if len(grouped) == 1 else "feeders"
-    summary = f"Compared {n} paired {sample_label} across {len(grouped)} {feeder_label}."
     display = Context(prec=8, Emin=MIN_EMIN, Emax=MAX_EMAX)
-    preamble = [
-        summary,
-        " ".join(f"{_one_line(version)} covered {totals.covered / n:.2%} with mean width "
-                 f"{totals.mean_width(display)} {unit}." for version, totals in overall.items()),
-        f"Source file is {_one_line(batch.name)}. Nominal coverage is {nominal:.12g}%. Endpoints count as covered.",
-    ]
+    if id_name is None:
+        if not grouped:
+            raise ValueError(f"{records.rows[0].location}, column {time_name!r}: no matching feeder and target pairs; "
+                             "check that both versions share target times and any selected peak hours")
+        n = next(iter(overall.values())).count
+        sample_label = "sample" if n == 1 else "samples"
+        feeder_label = "feeder" if len(grouped) == 1 else "feeders"
+        preamble = [
+            f"Compared {n} paired {sample_label} across {len(grouped)} {feeder_label}.",
+            " ".join(f"{_one_line(version)} covered {totals.covered / n:.2%} with mean width "
+                     f"{totals.mean_width(display)} {unit}." for version, totals in overall.items()),
+        ]
+    else:
+        if not pairs:
+            raise ValueError(f"{records.rows[0].location}, column {time_name!r}: no targets in the selected peak hours; "
+                             "check the peak range and clock offset or omit both peak options")
+        target_label = "target" if len(pairs) == 1 else "targets"
+        preamble = [f"Reviewed {len(pairs)} feeder {target_label}. "
+                    f"{len(pairs) - unpaired} paired and {unpaired} missing a version."]
+    preamble.append(f"Source file is {_one_line(batch.name)}. Nominal coverage is {nominal:.12g}%. "
+                    "Endpoints count as covered.")
     sources = (_one_line(labels[indices[name]]) for name in (feeder_name, model_name, time_name, actual, lower, upper))
     preamble.append("Columns for feeder, model version, target time, actual, lower limit, and upper limit are "
                     + ", ".join(sources) + ".")
@@ -161,6 +215,15 @@ def compare_intervals(
         start_label, end_label = peak_hours.split("-")
         clock = f"UTC{utc_offset}" if utc_offset is not None else "the input clock"
         preamble.append(f"Included peak hours from {start_label} to {end_label} on {clock}. The end time is excluded.")
+    if id_name is not None:
+        id_index = indices[id_name]
+        time_basis = "UTC" if uses_offsets else "the input clock"
+        preamble.append(f"Forecast keys come from {_one_line(labels[id_index])}. Interval unit is {unit}. "
+                        f"Target times use {time_basis}.")
+        header, rows = _pair_details(pairs, sorted(versions), id_index, unpaired)
+        write_report(output, header, rows, [batch], markdown=markdown, overwrite=overwrite, preamble=preamble)
+        print(*preamble, f"Wrote {output}.", sep="\n")
+        return
     if unpaired:
         forecast_label = "forecast" if unpaired == 1 else "forecasts"
         preamble.append(f"Excluded {unpaired} {forecast_label} with no matching version.")

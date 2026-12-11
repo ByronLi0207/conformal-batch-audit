@@ -180,6 +180,32 @@ def test_markdown_run_tie_uses_earliest_instant_across_utc_offsets(tmp_path, min
     assert f'| 2026-11-01 | 1/5 (20.00%) | 2 | 2 | 5 above | 00004 | {run} |' in table
 
 
+def test_signoff_week_keeps_a_run_across_local_midnight(tmp_path):
+    batch = Path(__file__).resolve().parents[1] / 'examples' / 'synthetic-signoff-week.csv'
+    output = tmp_path / 'runs.csv'
+    options = [
+        'summarize-intervals', '--batch', str(batch), '--output', str(output), '--unit', 'MW',
+        '--id-column', 'forecast_id', '--actual-column', 'meter_mw', '--lower-column', 'p05_mw',
+        '--upper-column', 'p95_mw', '--time-column', 'target_utc', '--interval-minutes', '60',
+    ]
+    assert main(options + ['--group-by', 'week_start,feeder_id,model_version']) == 0
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        weekly = next(row for row in csv.DictReader(file)
+                      if (row['feeder_id'], row['model_version']) == ('B071', 'r3.1'))
+    assert weekly['week_start'] == '2026-11-30'
+    # Three upper-limit misses from 21:00 through 23:00 and three from 00:00 through 02:00.
+    assert weekly['Longest miss run (minutes)'] == '360'
+    assert weekly['Run direction'] == 'Above upper limit'
+    assert weekly['First run key (forecast_id)'] == 'B071-20261204-2100-r3.1'
+    assert weekly['Last run key (forecast_id)'] == 'B071-20261205-0200-r3.1'
+
+    assert main(options + ['--group-by', 'trade_date,feeder_id,model_version', '--overwrite-output']) == 0
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        daily = {row['trade_date']: row['Longest miss run (minutes)'] for row in csv.DictReader(file)
+                 if (row['feeder_id'], row['model_version']) == ('B071', 'r3.1')}
+    assert daily['2026-12-04'] == daily['2026-12-05'] == '180'
+
+
 @pytest.mark.parametrize(('options', 'problem'), [
     (('--time-column', 'Target Time'), '--time-column and --interval-minutes must be supplied together'),
     (('--interval-minutes', '60'), '--time-column and --interval-minutes must be supplied together'),

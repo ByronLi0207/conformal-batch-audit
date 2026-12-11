@@ -24,7 +24,7 @@
 <main>
     <h1 id="title">conformal-batch-audit</h1>
 
-    <p>Compare split-conformal prediction batches to see how the number and placement of misses affect an audit. Edit the example below to see when a batch triggers an alarm.</p>
+    <p>Compare split-conformal prediction batches to see how the number and placement of misses affect an audit. Try the examples or check your own batch below.</p>
     <p>Both examples cover 34 of 40 predictions (85%). Spread-out misses give a product p-value of <span id="intro-dispersed-p">0.375</span>. Six consecutive misses give <span class="probability" id="intro-clustered-p">4.43 × 10⁻⁵</span>, below the 5% alarm threshold.</p>
 
     <figure class="wide" id="workbench" aria-describedby="batch-caption">
@@ -45,6 +45,16 @@
             <label class="miss-control" for="miss"><input type="checkbox" id="miss"> Miss</label>
         </div>
         <p class="edit-hint">Choose a position, then check or clear Miss. <span class="chart-edit-hint">You can also click a mark in the selected row.</span></p>
+        <details>
+            <summary>Use your own batch</summary>
+            <form id="batch-input">
+                <label for="batch-flags">Ordered miss flags</label>
+                <p class="edit-hint" id="batch-flags-help">Enter 40 flags in prediction order. Use 0 for covered and 1 for a miss. Separate flags with commas, spaces, or line breaks, or paste 40 digits together. Use the cutoff and test settings shown below.</p>
+                <textarea id="batch-flags" rows="4" cols="26" aria-describedby="batch-flags-help batch-input-status"></textarea>
+                <div><button type="submit">Check this batch</button></div>
+                <p class="readout" id="batch-input-status" role="status"></p>
+            </form>
+        </details>
         <svg id="audit-chart" width="100%" height="170" role="img" aria-labelledby="chart-title chart-description">
             <title id="chart-title">Miss locations and product p-values for the reference and editable batches</title>
             <desc id="chart-description">Small gray dots denote covered predictions and blue ticks mark misses.</desc>

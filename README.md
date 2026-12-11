@@ -62,7 +62,7 @@ Select a task for the full example and its output.
 | [Summarize daily audits](docs/details.md#summarize-daily-audits) | Run `audit` for each day with `--misses-output`, then `conformal-batch-audit summarize-audits` (steps in the guide) |
 | [Audit real demand forecasts](docs/case-isne.md) | `conformal-batch-audit plan --intervals --closed --coverage 0.9 --n-calibration 168 --batch-size 24 --windows 4,7 > isne-case-plan.json && conformal-batch-audit audit --plan isne-case-plan.json --calibration examples/isne-calibration.csv --batch examples/isne-batch.csv --misses-output isne-case-misses.csv` |
 
-For handoff, [find consecutive misses and compare forecast versions](docs/details.md#find-consecutive-misses), [export miss flags and locate the strongest window](docs/details.md#locate-missed-predictions), [read exact values and window IDs in JSON](docs/details.md#read-exact-values-in-json), or [verify a saved plan](docs/details.md#verify-a-saved-plan).
+For handoff, [find consecutive misses and compare forecast versions](docs/details.md#find-consecutive-misses), [check forecast pairs before sign-off](docs/details.md#check-forecast-pairs-before-sign-off), [export miss flags and locate the strongest window](docs/details.md#locate-missed-predictions), [read exact values and window IDs in JSON](docs/details.md#read-exact-values-in-json), or [verify a saved plan](docs/details.md#verify-a-saved-plan).
 
 The [usage guide](docs/details.md) lists all commands with example output.
 

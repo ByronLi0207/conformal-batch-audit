@@ -76,6 +76,90 @@ def test_local_peak_can_cross_midnight_and_markdown_shows_settings(tmp_path):
     assert r'| F\|07 | v\_2 | 2 | 2/2 (100.00%) | 8 |' in text
 
 
+def test_peak_pair_details_keep_original_keys_and_both_kinds_of_missing_version(tmp_path, capsys):
+    batch, output = tmp_path / 'week.csv', tmp_path / 'details.csv'
+    batch.write_text(
+        '\n' + HEADER.rstrip('\n') + ', Forecast ID \n'
+        '0007,r3.2,9/12/2026 00:00+00:00,"1,250",1246,1249,,café-002\n'
+        '0007,r3.1,2026-09-11T16:00-08:00,1250,1245,1250,,000001\n'
+        '\n'
+        '0007,r3.1,2026-09-12T01:00Z,31,32,40,,000003\n'
+        '0007,r3.2,2026-09-12T02:00Z,32,31,40,, 000004 \n'
+        '0007,r3.1,2026-09-12T05:00Z,40,38,42,,000005\n'
+        '0007,r3.2,2026-09-12T05:00Z,40,38,42,,000006\n',
+        encoding='utf-8-sig',
+    )
+
+    assert compare(batch, output, '--id-column', ' FORECAST id ',
+                   '--peak-hours', '16:00-21:00', '--utc-offset=-08:00') == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0] == 'Reviewed 3 feeder targets. 1 paired and 2 missing a version.'
+    assert 'Source file is week.csv. Nominal coverage is 90%. Endpoints count as covered.' in printed
+    assert 'Included peak hours from 16:00 to 21:00 on UTC-08:00. The end time is excluded.' in printed
+    assert 'Forecast keys come from Forecast ID. Interval unit is MW. Target times use UTC.' in printed
+    assert Path(printed[-1].removeprefix('Wrote ').removesuffix('.')) == output
+    assert output.read_bytes().startswith(b'\xef\xbb\xbf')
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        header, *rows = csv.reader(file)
+
+    assert header == ['Feeder ID', 'Target time', 'Forecast key 1', 'Result for r3.1',
+                      'Forecast key 2', 'Result for r3.2', 'Missing version']
+    # 1250 equals the first upper limit and exceeds the second by 1 MW.
+    # At 17:00 only r3.1 issued a forecast, with the actual 1 MW below its lower limit.
+    # At 18:00 only r3.2 issued a forecast, with the actual between 31 and 40.
+    # 05:00 UTC is 21:00 on the peak clock and is outside the half-open range.
+    assert rows == [
+        ['0007', '2026-09-12T00:00:00Z', '000001', 'Covered', 'café-002', 'Above upper limit', ''],
+        ['0007', '2026-09-12T01:00:00Z', '000003', 'Below lower limit', '', 'No forecast', 'r3.2'],
+        ['0007', '2026-09-12T02:00:00Z', '', 'No forecast', ' 000004 ', 'Covered', 'r3.1'],
+    ]
+
+
+def test_pair_details_keep_a_peak_with_no_pairs_and_skip_the_empty_key_column(tmp_path, capsys):
+    batch, output = tmp_path / 'week.csv', tmp_path / 'details.md'
+    batch.write_text(HEADER + 'F|07,v_1,9/11/2026 4:00 PM,12,8,10,\n'
+                     'F|07,v_2,2026-09-11T21:00,12,8,14,\n', encoding='utf-8')
+
+    assert compare(batch, output, '--id-column', 'Feeder ID', '--peak-hours', '16:00-21:00',
+                   '--coverage', '0.8', '--format', 'markdown') == 0
+    assert capsys.readouterr().out.splitlines()[0] == 'Reviewed 1 feeder target. 0 paired and 1 missing a version.'
+    text = output.read_text(encoding='utf-8')
+    assert 'Nominal coverage is 80%.' in text
+    assert 'Forecast keys come from Feeder ID. Interval unit is MW. Target times use the input clock.' in text
+    assert r'| Feeder ID | Target time | Forecast key 1 | Result for v\_1 | Result for v\_2 | Missing version |' in text
+    assert r'| F\|07 | 2026-09-11T16:00:00 | F\|07 | Above upper limit | No forecast | v\_2 |' in text
+
+    with pytest.raises(SystemExit) as error:
+        compare(batch, output, '--id-column', 'Feeder ID', '--peak-hours', '22:00-23:00', '--overwrite-output')
+    assert error.value.code == 2
+    assert f"{batch}: line 2, column 'target hour': no targets" in capsys.readouterr().err
+    assert output.read_text(encoding='utf-8') == text
+
+
+def test_pair_details_require_keys_and_omit_missing_version_column_for_complete_pairs(tmp_path, capsys):
+    batch, output = tmp_path / 'week.csv', tmp_path / 'details.csv'
+    text = (HEADER + 'F07,v1,2026-09-11T16:00,12,8,10,A1\n'
+            'F07,v2,2026-09-11T16:00,12,8,14,\n')
+    batch.write_text(text, encoding='utf-8')
+
+    for column, line, fix in [('ID', 1, 'Rename or add'), ('Unused', 3, 'enter a value')]:
+        with pytest.raises(SystemExit) as error:
+            compare(batch, output, '--id-column', column)
+        assert error.value.code == 2
+        message = capsys.readouterr().err
+        assert f'{batch}: line {line}, column {column.lower()!r}' in message
+        assert fix in message
+        assert not output.exists()
+
+    batch.write_text(text[:-1] + 'B1\n', encoding='utf-8')
+    assert compare(batch, output, '--id-column', 'Unused') == 0
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        header, row = csv.reader(file)
+    assert header == ['Feeder ID', 'Target time', 'Forecast key 1', 'Result for v1',
+                      'Forecast key 2', 'Result for v2']
+    assert row == ['F07', '2026-09-11T16:00:00', 'A1', 'Above upper limit', 'B1', 'Covered']
+
+
 @pytest.mark.parametrize(('rows', 'line', 'column', 'fix'), [
     (['F07,v1,2026-09-11T23:00Z,12,8,10,', 'F07,v1,2026-09-11T16:00-07:00,12,8,10,'],
      3, 'target hour', 'keep one issued interval'),

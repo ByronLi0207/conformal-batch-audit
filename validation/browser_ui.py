@@ -1,8 +1,58 @@
-"""Exercise the static audit page's presets and window behavior in Chrome."""
+"""Exercise the static audit page's presets and pasted batches in Chrome."""
 
+import json
 from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 
 from playwright.sync_api import sync_playwright
+
+
+def check_pasted_batch(page) -> None:
+    flags = [int(position in (4, 13, 14, 15, 16, 17)) for position in range(1, 41)]
+    with TemporaryDirectory() as workspace:
+        calibration = Path(workspace) / "calibration.csv"
+        batch = Path(workspace) / "batch.csv"
+        # Scores of 0 and 40 fall strictly on either side of the cutoff at 36.
+        calibration.write_text("score\n" + "".join(f"{n}\n" for n in range(1, 40)), encoding="utf-8")
+        batch.write_text("score\n" + "".join(f"{40 * flag}\n" for flag in flags), encoding="utf-8")
+        run = subprocess.run(
+            [sys.executable, "-m", "conformal_batch_audit.cli", "check",
+             "--calibration", str(calibration), "--batch", str(batch),
+             "--coverage", "0.9", "--windows", "4,7", "--alpha", "0.05", "--json"],
+            capture_output=True, text=True, check=False,
+        )
+        assert run.returncode in (0, 1), run.stderr
+        report = json.loads(run.stdout)
+
+    page.get_by_text("Use your own batch", exact=True).click()
+    field = page.get_by_label("Ordered miss flags")
+    apply = page.get_by_role("button", name="Check this batch")
+    result = page.locator("#result")
+    before = result.inner_text()
+    for invalid in ("0,1", ",".join(["0"] * 39 + ["2"])):
+        field.fill(invalid)
+        apply.click()
+        assert field.get_attribute("aria-invalid") == "true"
+        assert page.locator("#batch-input-status").inner_text() == "Enter exactly 40 flags, each 0 or 1."
+        assert result.inner_text() == before
+
+    blocks = [",".join(map(str, flags[start:start + 10])) for start in range(0, 40, 10)]
+    for pasted in ("\n".join(blocks), "".join(map(str, flags))):
+        field.fill(pasted)
+        apply.click()
+        assert field.get_attribute("aria-invalid") is None
+        assert page.locator("#batch-preset").input_value() == "custom"
+        exact = report["p_values"]["product"]["exact"]
+        assert page.locator("#p-product").get_attribute("title") == f"Exact fraction {exact}"
+        assert f'{report["coverage"]:.1%} coverage' in result.inner_text()
+        assert result.inner_text().startswith(
+            "The product test flags" if report["alert"] else "The product test does not flag"
+        )
+        start, end, misses = report["strongest_window"]
+        window = f"{misses} misses across {end - start + 1} positions in the strongest window ({start}–{end})"
+        assert window in result.inner_text()
 
 
 def main() -> None:
@@ -24,7 +74,6 @@ def main() -> None:
         assert count_p.is_visible() and (count_p.get_attribute("title") or "").startswith("Exact fraction ")
         details.click()
         assert page.get_by_role("link", name="Exact browser data").count() == 0
-        assert page.get_by_text("Paste a sequence", exact=True).count() == 0
         assert page.locator("math").count() == 0
         assert (page.get_by_role("link", name="Derivation").get_attribute("href") or "").endswith("paper/method.md")
 
@@ -42,6 +91,7 @@ def main() -> None:
         page.locator("#position").press("Space")
         assert preset.input_value() == "clustered"
         assert "85.0% coverage" in result.inner_text()
+        check_pasted_batch(page)
 
         for width in (320, 390):
             page.set_viewport_size({"width": width, "height": 900})
@@ -51,7 +101,7 @@ def main() -> None:
             assert scroll <= client, (width, scroll, client)
         assert not errors, errors
         browser.close()
-    print("Browser UI: presets, point editing and narrow layouts passed.")
+    print("Browser UI: presets, point editing, pasted batch CLI parity and narrow layouts passed.")
 
 
 if __name__ == "__main__":

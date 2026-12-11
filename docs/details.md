@@ -373,6 +373,56 @@ Use `--feeder-column`, `--model-column`, and `--time-column` to select headers. 
 
 Omit both peak options to include all hours. For timestamps with offsets, pass the local fixed offset with the peak range. For local timestamps, pass just the range. The start is included and the end is excluded, so the example includes the five whole hours from 16:00 through 20:00. A range such as `22:00-02:00` wraps past midnight. Supply a consistent offset for the review dates or use an export with local target times for the peak filter. Use `--output weekly-comparison.csv` without `--format markdown` for Excel.
 
+## Check forecast pairs before sign-off
+
+The [synthetic sign-off week](../examples/synthetic-signoff-week.csv) has 668 forecasts in MW for two invented feeders. It has two model versions, one shared actual per feeder and target hour, and four missing forecasts. Add `--id-column` to the comparison command to export one row per feeder and target with either version present.
+
+```sh
+conformal-batch-audit compare-intervals --batch examples/synthetic-signoff-week.csv \
+  --time-column target_utc --actual-column meter_mw --lower-column p05_mw --upper-column p95_mw \
+  --id-column forecast_id --unit MW --coverage 0.9 \
+  --peak-hours 16:00-21:00 --utc-offset=-08:00 --output peak-followup.csv
+```
+
+```text
+Reviewed 70 feeder targets. 66 paired and 4 missing a version.
+Source file is synthetic-signoff-week.csv. Nominal coverage is 90%. Endpoints count as covered.
+Columns for feeder, model version, target time, actual, lower limit, and upper limit are feeder_id, model_version, target_utc, meter_mw, p05_mw, p95_mw.
+Included peak hours from 16:00 to 21:00 on UTC-08:00. The end time is excluded.
+Forecast keys come from forecast_id. Interval unit is MW. Target times use UTC.
+Wrote peak-followup.csv.
+```
+
+The CSV starts with the column names. These two rows show a new upper-limit miss and one of the four missing forecasts.
+
+```csv
+Feeder ID,Target time,Forecast key 1,Result for r3.1,Forecast key 2,Result for r3.2,Missing version
+B071,2026-12-04T03:00:00Z,B071-20261203-1900-r3.1,Covered,B071-20261203-1900-r3.2,Above upper limit,
+B071,2026-12-05T02:00:00Z,B071-20261204-1800-r3.1,Covered,,No forecast,r3.2
+```
+
+Each forecast key belongs to the version named in the next column. Versions are listed by name. Offset timestamps are shown in UTC, and local timestamps stay on the input clock. A missing forecast has a blank key and shows `No forecast`. Columns that would be empty throughout are left out. To find new misses, filter for rows covered by the old version and above or below the limits from the new version. Import keys with leading zeros as text in Excel. For a Markdown handoff with the settings above the table, use `--format markdown --output peak-followup.md` in place of `--output peak-followup.csv`.
+
+### Keep an overnight run together
+
+Add `week_start` as the Monday of the local `trade_date`. If `A2` contains the local date as an Excel date, enter `=A2-WEEKDAY(A2,2)+1`, fill down, and format the new column as `YYYY-MM-DD` before exporting the CSV. The synthetic file already includes it. Group by `week_start`, feeder, and version so midnight within the week keeps both parts of the run together.
+
+```sh
+conformal-batch-audit summarize-intervals --batch examples/synthetic-signoff-week.csv \
+  --group-by week_start,feeder_id,model_version --id-column forecast_id \
+  --actual-column meter_mw --lower-column p05_mw --upper-column p95_mw \
+  --time-column target_utc --interval-minutes 60 --unit MW \
+  --format markdown --output weekly-handoff.md
+```
+
+```text
+Original interval coverage: 92.7% (619/668 forecasts) across 4 groups.
+Sampling interval is 60 minutes using target_utc.
+Wrote weekly-handoff.md.
+```
+
+In the B071 r3.1 row, the longest run is `6 h above`, from `B071-20261204-2100-r3.1` to `B071-20261205-0200-r3.1`. Grouping by `trade_date` instead gives two runs of `3 h above`. Use the start and end keys from the weekly row in the handoff.
+
 ## Summarize daily audits
 
 Create `isne-audit.json` and `isne-misses.csv` with the plan and audit commands below, using the bundled [New England electricity demand inputs](case-isne.md). Give the summary each operating date, JSON report, and matching `--misses-output` file. Use `--id-column` with the timestamp column when you run the audit.
@@ -440,6 +490,8 @@ open docs/index.html
 ```
 
 Select Clustered and Dispersed in the Batch menu. Both show 85.0% coverage (6 misses out of 40). The demo calls its combined check for miss count and clustering the product test. At its 5% alert limit, only Clustered raises an alert.
+
+Open **Use your own batch** to paste 40 ordered flags. Enter `0` for a covered result and `1` for a miss, then select **Check this batch**. Use the demo's cutoff at rank 36 of 39, windows of 4 and 7, and 5% alert limit. For other designs, use the CLI.
 
 ## Limits
 

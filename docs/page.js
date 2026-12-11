@@ -33,6 +33,8 @@
     const position = byId("position");
     const positionPicker = byId("position-picker");
     const miss = byId("miss");
+    const batchFlags = byId("batch-flags");
+    const batchInputStatus = byId("batch-input-status");
     const chart = byId("audit-chart");
     const plot = byId("chart-plot");
     position.max = batch_size;
@@ -187,6 +189,21 @@
     preset.addEventListener("change", () => {
         bits = (preset.value === "custom" ? editedBits : presets[preset.value]).slice();
         render();
+    });
+    byId("batch-input").addEventListener("submit", event => {
+        event.preventDefault();
+        const input = batchFlags.value.trim();
+        const flags = /^[01]+$/.test(input) ? Array.from(input) : input.split(/\s*,\s*|\s+/);
+        if (flags.length !== batch_size || flags.some(flag => flag !== "0" && flag !== "1")) {
+            batchFlags.setAttribute("aria-invalid", "true");
+            batchInputStatus.textContent = `Enter exactly ${batch_size} flags, each 0 or 1.`;
+            return;
+        }
+        batchFlags.removeAttribute("aria-invalid");
+        bits = flags.map(Number);
+        position.value = 1;
+        render();
+        batchInputStatus.textContent = "Batch loaded.";
     });
     position.addEventListener("input", updatePosition);
     positionPicker.addEventListener("change", () => {

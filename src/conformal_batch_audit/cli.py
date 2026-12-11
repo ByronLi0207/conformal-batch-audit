@@ -840,6 +840,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                          help="positive sampling interval for miss runs (requires --time-column)")
     compare.add_argument("--feeder-column", default="feeder_id", action=_StoreOnce,
                          help="feeder key column (default: feeder_id)")
+    compare.add_argument("--id-column", action=_StoreOnce, metavar="COLUMN",
+                         help="write per-target details with original forecast keys instead of the comparison summary")
     compare.add_argument("--coverage", default="0.9", action=_StoreOnce,
                          help="nominal coverage of the supplied intervals for the report (default: 0.9)")
     compare.add_argument("--peak-hours", action=_StoreOnce, metavar="HH:MM-HH:MM",
@@ -881,7 +883,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             compare_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
                               args.feeder_column, args.model_column, args.time_column, args.unit,
                               coverage=args.coverage, peak_hours=args.peak_hours, utc_offset=args.utc_offset,
-                              output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output)
+                              output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output,
+                              id_column=args.id_column)
             return 0
         if args.command == "summarize-audits":
             from .daily_report import daily_report
