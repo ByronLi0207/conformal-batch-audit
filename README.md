@@ -18,6 +18,14 @@ cd conformal-batch-audit
 python -m pip install .
 ```
 
+On macOS with only a `python3` command, install in a virtual environment from the cloned repository root.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+```
+
 If you have [uv](https://docs.astral.sh/uv/), you can run the command without a separate install. uv picks a suitable Python.
 
 ```sh
