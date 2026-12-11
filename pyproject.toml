@@ -18,7 +18,7 @@ classifiers = [
 ]
 
 [project.scripts]
-conformal-batch-audit = "conformal_batch_audit.cli:main"
+conformal-batch-audit = "conformal_batch_audit.cli:console_main"
 
 [dependency-groups]
 dev = ["pytest==8.4.2"]

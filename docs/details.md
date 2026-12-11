@@ -281,7 +281,7 @@ Wrote issued-review.csv.
 
 The CSV keeps every row and each nonempty original column in order. It adds `Direction` and `Amount outside interval (MW)`, using the unit you supply in the amount header. It adds `Review time` if any timestamp needs normalization. The amount is the distance from the limit crossed, or zero for a covered row. The example's largest miss is `1,275.5 - 1,250 = 25.5 MW`. Ties for the largest miss use the first input row.
 
-With no column options, the required headers are `y`, `lower`, `upper`, and `timestamp`. The optional model lookup uses `model_version` first and accepts a single `Model Version` or `Model` header when it is absent. The report names the selected header. Use the column options above and `--model-column` for custom headers or to choose between aliases. Quote names with spaces, such as `--model-column 'Forecast Version'`. The actual and both limits must share the stated unit. See the [CSV input rules](#input-format) for numbers and date order. Use an ISO time with an offset for UTC output. A time without a zone keeps its local clock value.
+With no column options, the required headers are `y`, `lower`, `upper`, and `timestamp`. The optional model lookup uses `model_version` first and accepts a single `Model Version` or `Model` header when it is absent. It accepts repeated or nonbreaking spaces between the words in `Model Version` and skips the selected numeric and time columns. The report names the selected header. Use the column options above and `--model-column` for custom headers or to choose between aliases. Quote names with spaces, such as `--model-column 'Forecast Version'`. The actual and both limits must share the stated unit. See the [CSV input rules](#input-format) for numbers and date order. Use an ISO time with an offset for UTC output. A time without a zone keeps its local clock value.
 
 ```sh
 conformal-batch-audit review-intervals --batch examples/interval-batch.csv \
@@ -332,7 +332,7 @@ Shared group keys are feeder\_id = F07, model\_version = da-v2.4.
 
 Put the operating date column first in `--group-by`. That column accepts `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY` and is written as `YYYY-MM-DD`. The other group keys and record keys keep their original values. Groups follow first appearance. If the largest misses tie, the first input row supplies the record key.
 
-When `model_version` follows the date in `--group-by`, the summary applies the optional model lookup above and reports the selected header. With no matching model header, it groups by the remaining keys.
+When `model_version` follows the date in `--group-by`, the summary applies the optional model lookup above, skipping the date column as well, and reports the selected header. With no matching model header, it groups by the remaining keys.
 
 Use `--output issued-by-day.csv` without `--format markdown` for Excel. The CSV keeps every group column. The largest miss is negative below the lower limit and positive above the upper limit. The first group in the example has a largest miss of `-3.4` MW. The largest miss fields are blank for a group with full coverage, and both columns are left out if all groups have full coverage. Import keys with leading zeros as text.
 

@@ -4,10 +4,11 @@ from fractions import Fraction
 from hashlib import sha256
 import json
 from math import comb
-from os import link
+from os import environ, link
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -27,6 +28,27 @@ def write_plan(path: Path, **changes: object) -> None:
                 tie_seed=1)
     plan.update(changes)
     path.write_text(json.dumps(plan), encoding="utf-8")
+
+
+def test_issued_review_preserves_model_on_legacy_console(tmp_path: Path) -> None:
+    batch, output = (tmp_path / name for name in ("batch.csv", "review.csv"))
+    model = "v2-\u0394-\u00b5"
+    batch.write_text(
+        f"y,lower,upper,timestamp,Model\n13,0,10,2026-01-16T01:00Z,{model}\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "conformal_batch_audit.cli", "review-intervals",
+         "--batch", str(batch), "--unit", "kW", "--output", str(output)],
+        env={**environ, "PYTHONIOENCODING": "cp1252"},
+        encoding="cp1252", capture_output=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "3 kW above the upper limit at 2026-01-16T01:00:00Z (model v2-\\u0394-\u00b5)." in result.stdout
+    with output.open(encoding="utf-8-sig", newline="") as report:
+        header, row = csv.reader(report)
+    assert row[header.index("Model")] == model
 
 
 def test_plan_emits_explicit_frozen_design(capsys: pytest.CaptureFixture[str]) -> None:

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 from stat import S_IMODE
+import sys
 from tempfile import NamedTemporaryFile
 from typing import Iterator, NamedTuple, Optional, Sequence, TextIO, Union, cast
 
@@ -61,6 +62,7 @@ class _BatchRecords:
         self.id_column = id_column
         self.export = export
         self.preserve_padding = export or (json_output and id_column is not None)
+        self.header_line = 1
         self.header: list[str] = []
         self.rows: list[_BatchRecord] = []
         self.interval_distances: Optional[list[tuple[Decimal, Decimal]]] = None if json_output else []
@@ -69,6 +71,7 @@ class _BatchRecords:
         self.id_label = ""
 
     def set_header(self, path: Path, line: int, fields: list[str], header: list[str]) -> None:
+        self.header_line = line
         self.header = fields
         if self.id_column is None:
             for name in _ID_COLUMNS:
@@ -1047,5 +1050,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return 2
 
 
+def console_main() -> int:
+    """Keep console reports readable when stdout uses a legacy encoding."""
+    sys.stdout.reconfigure(errors="backslashreplace")
+    return main()
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(console_main())

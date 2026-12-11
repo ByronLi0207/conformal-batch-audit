@@ -129,6 +129,94 @@ def test_model_header_is_optional_and_canonical_header_wins(tmp_path, capsys):
         assert row[-2:] == ['40', '0008']
 
 
+@pytest.mark.parametrize(('command', 'extra', 'hint'), [
+    ('review-intervals', [], 'Use --model-column with one of these headers.'),
+    ('summarize-intervals', ['--group-by', 'Day,model_version', '--id-column', 'timestamp'],
+     'Replace model_version in --group-by with the desired header.'),
+])
+@pytest.mark.parametrize('second_header', ['Model', 'Model  Version'])
+def test_conflicting_model_aliases_locate_both_headers(tmp_path, capsys, command, extra, hint, second_header):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'report.csv'
+    batch.write_bytes((
+        f'\r\n\r\nDay,timestamp,y,lower,upper,"Model Version","{second_header}"\r\n'
+        '2026-12-11,2026-12-11T00:00Z,11,0,10,v1,v2\r\n'
+    ).encode('utf-8-sig'))
+
+    with pytest.raises(SystemExit) as error:
+        main([command, '--batch', str(batch), '--output', str(output), '--unit', 'kW', *extra])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert f"{batch}: line 3, columns 6 ('Model Version'), 7 ({second_header!r})" in message
+    assert hint in message
+    assert not output.exists()
+
+
+@pytest.mark.parametrize('model_header', ['Model\u00a0Version', 'Model  Version'])
+def test_spreadsheet_model_alias_spacing_preserves_group_column(tmp_path, capsys, model_header):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'report.csv'
+    batch.write_text(
+        f'Day,timestamp,y,lower,upper,{model_header}\n'
+        '2026-12-11,2026-12-11T00:00Z,11,0,10,v1\n'
+        '2026-12-11,2026-12-11T00:00Z,8,0,10,v2\n', encoding='utf-8-sig',
+    )
+    options = ['--batch', str(batch), '--output', str(output), '--unit', 'kW', '--overwrite-output']
+    assert main(['review-intervals', *options]) == 0
+    assert 'at 2026-12-11T00:00:00Z (model v1).' in capsys.readouterr().out
+    assert main(['summarize-intervals', *options, '--group-by', 'Day,model_version', '--id-column', 'timestamp',
+                 '--time-column', 'timestamp', '--interval-minutes', '60']) == 0
+    assert '(1/2 forecasts) across 2 groups.' in capsys.readouterr().out
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        header, *rows = csv.reader(file)
+    assert header[:2] == ['Day', model_header]
+    assert [row[1] for row in rows] == ['v1', 'v2']
+
+
+@pytest.mark.parametrize('version_header', ['', ',Model Version'])
+def test_model_alias_used_as_measurement_is_not_inferred(tmp_path, capsys, version_header):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'report.csv'
+    version_value = ',v1' if version_header else ''
+    batch.write_text(
+        f'Day,timestamp,Model,lower,upper{version_header}\n'
+        f'2026-12-11,2026-12-11T00:00Z,50,40,55{version_value}\n'
+        f'2026-12-11,2026-12-11T01:00Z,60,40,55{version_value}\n', encoding='utf-8',
+    )
+    options = ['--batch', str(batch), '--output', str(output), '--unit', 'kW',
+               '--actual-column', 'Model', '--overwrite-output']
+    assert main(['review-intervals', *options]) == 0
+    review_text = capsys.readouterr().out
+    expected_model = 'Model Version' if version_header else 'none'
+    assert f'Model column: {expected_model}.' in review_text
+    assert ('(model v1)' in review_text) == bool(version_header)
+    assert main(['summarize-intervals', *options, '--group-by', 'Day,model_version',
+                 '--id-column', 'timestamp']) == 0
+    assert '(1/2 forecasts) across 1 group.' in capsys.readouterr().out
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        header, row = csv.reader(file)
+    assert header[1] == (expected_model if version_header else 'Hours covered')
+    assert row[-2:] == ['5', '2026-12-11T01:00Z']
+
+
+def test_model_alias_already_used_as_group_names_the_header(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'report.csv'
+    batch.write_text(
+        '\nDay,timestamp,y,lower,upper,Model\n2026-12-11,2026-12-11T00:00Z,11,0,10,v1\n',
+        encoding='utf-8',
+    )
+
+    with pytest.raises(SystemExit) as error:
+        main(['summarize-intervals', '--batch', str(batch), '--output', str(output), '--unit', 'kW',
+              '--group-by', 'Day,Model,model_version', '--id-column', 'timestamp'])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert f"{batch}: line 2, column 6 ('Model')" in message
+    assert 'Remove model_version from --group-by' in message
+    assert not output.exists()
+
+
 def test_populated_unnamed_trailing_column_requires_a_header(tmp_path, capsys):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'handoff.csv'

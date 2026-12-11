@@ -34,17 +34,19 @@ def _read_issued_records(
 
 
 def _default_model_index(
-    batch: Path, records: _BatchRecords, indices: dict[str, int], selection: str,
+    batch: Path, records: _BatchRecords, indices: dict[str, int], conflict_hint: str,
+    *, excluded: tuple[Optional[str], ...],
 ) -> Optional[int]:
-    index = indices.get(_MODEL_COLUMN)
+    available = {name: position for name, position in indices.items() if name not in excluded}
+    index = available.get(_MODEL_COLUMN)
     if index is None:
-        aliases = [indices[name] for name in _MODEL_ALIASES if name in indices]
+        aliases = [position for name, position in available.items() if " ".join(name.split()) in _MODEL_ALIASES]
         if not aliases:
             return None
         if len(aliases) > 1:
-            labels = ", ".join(repr(_one_line(records.header[alias])) for alias in aliases)
-            raise ValueError(f"{batch}: multiple headers match model_version ({labels}). "
-                             f"Select a column by its header in {selection}.")
+            columns = ", ".join(f"{alias + 1} ({_one_line(records.header[alias])!r})" for alias in aliases)
+            raise ValueError(f"{batch}: line {records.header_line}, columns {columns}: "
+                             f"multiple headers match model_version. {conflict_hint}")
         index = aliases[0]
     for record in records.rows:
         if not record.fields[index].strip():
@@ -97,8 +99,13 @@ def review_intervals(
     names = [field.strip().casefold() for field in records.header]
     indices = {name: index for index, name in enumerate(names)}
     time_index = indices[time_name]
-    model_index = (_default_model_index(batch, records, indices, "--model-column")
-                   if model_name is None else indices[model_name])
+    if model_name is None:
+        model_index = _default_model_index(
+            batch, records, indices, "Use --model-column with one of these headers.",
+            excluded=(actual, lower, upper, time_name),
+        )
+    else:
+        model_index = indices[model_name]
     model_label = _one_line(records.header[model_index]) if model_index is not None else None
     counts = {"Covered": 0, "Below lower limit": 0, "Above upper limit": 0}
     context = _interval_context()
@@ -224,14 +231,20 @@ def summarize_intervals(
     indices = {label.casefold(): index for index, label in enumerate(labels)}
     settings = []
     if optional_model:
-        model_index = _default_model_index(batch, records, indices, "--group-by")
+        model_index = _default_model_index(
+            batch, records, indices, "Replace model_version in --group-by with the desired header.",
+            excluded=(actual, lower, upper, groups[0], time_name),
+        )
         if model_index is None:
             groups = required_groups
             settings.append("Model column: none.")
         else:
             model_name = labels[model_index].casefold()
             if model_name in required_groups:
-                raise ValueError("--group-by needs distinct columns; the model alias is already listed")
+                label = _one_line(labels[model_index])
+                raise ValueError(f"{batch}: line {records.header_line}, column {model_index + 1} ({label!r}): "
+                                 "--group-by selects this column twice. Remove model_version from --group-by "
+                                 "to use this header once, or replace it with a different header.")
             groups = tuple(model_name if name == _MODEL_COLUMN else name for name in groups)
             settings.append(f"Model column: {_one_line(labels[model_index])}.")
     day_index, *group_indices = (indices[name] for name in groups)
