@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Compare the number and positions of misses in a batch of split-conformal predictions.">
-    <title>Exact audits for split-conformal batches</title>
+    <title>conformal-batch-audit</title>
     <link rel="stylesheet" href="article.css">
     <link rel="stylesheet" href="styles.css">
     <script src="audit-data.js" defer></script>
@@ -14,7 +14,7 @@
 <body>
 <nav class="topbar" aria-label="Article sections">
     <div>
-        <a class="name" href="#title">Conformal Batch Audit</a>
+        <a class="name" href="#title">conformal-batch-audit</a>
         <a href="https://github.com/ByronLi0207/conformal-batch-audit/blob/main/paper/method.md">Derivation</a>
         <a href="#validation">Validation</a>
         <a href="#reproduce">Install</a>
@@ -22,11 +22,10 @@
     </div>
 </nav>
 <main>
-    <h1 id="title">Exact audits for split-conformal batches</h1>
-    <p class="byline">ByronLi0207 · version 0.1.0</p>
+    <h1 id="title">conformal-batch-audit</h1>
 
-    <p>Each example batch covers 34 of 40 predictions (85%). Dispersed misses give a product p-value of 0.375. Six misses in a run give 4.43 × 10<sup>−5</sup>, below the 5% alarm threshold.</p>
-    <p>The 5% false-alarm bound averages over calibration and audit draws for one prespecified batch with jointly exchangeable scores in its planned order. A fixed cutoff or sorting by score can change the alarm rate.</p>
+    <p>Compare split-conformal prediction batches to see how the number and placement of misses affect an audit. Edit the example below to see when a batch triggers an alarm.</p>
+    <p>Both examples cover 34 of 40 predictions (85%). Spread-out misses give a product p-value of <span id="intro-dispersed-p">0.375</span>. Six consecutive misses give <span class="probability" id="intro-clustered-p">4.43 × 10⁻⁵</span>, below the 5% alarm threshold.</p>
 
     <figure class="wide" id="workbench" aria-describedby="batch-caption">
         <div class="controls" role="group" aria-label="Edit the audit batch">
@@ -34,22 +33,24 @@
                 <select id="batch-preset">
                     <option value="clustered" selected>Clustered</option>
                     <option value="dispersed">Dispersed</option>
-                    <option value="custom" disabled>Edited batch</option>
                 </select>
             </label>
-            <label for="position">Position
+            <label class="position-slider" for="position">Position
                 <input type="range" id="position" min="1" max="40" step="1" value="1">
-                <output id="position-value" for="position">1</output>
+                <output id="position-value" for="position" aria-hidden="true">1</output>
+            </label>
+            <label class="position-picker" for="position-picker">Position
+                <select id="position-picker"></select>
             </label>
             <label class="miss-control" for="miss"><input type="checkbox" id="miss"> Miss</label>
         </div>
+        <p class="edit-hint">Choose a position, then check or clear Miss. <span class="chart-edit-hint">You can also click a mark in the selected row.</span></p>
         <svg id="audit-chart" width="100%" height="170" role="img" aria-labelledby="chart-title chart-description">
             <title id="chart-title">Miss locations and product p-values for the reference and editable batches</title>
             <desc id="chart-description">Small gray dots denote covered predictions and blue ticks mark misses.</desc>
             <g id="chart-plot"></g>
         </svg>
         <p class="readout" id="result" role="status" aria-live="polite"></p>
-        <p class="edit-hint">Click a mark on the selected row to toggle a miss.</p>
         <details id="component-details">
             <summary>Component and comparison p-values</summary>
             <dl class="component-values">
@@ -59,16 +60,16 @@
                 <div><dt>Naive binomial</dt><dd id="p-iid"></dd></div>
             </dl>
         </details>
-        <noscript><p class="readout">Enable JavaScript to calculate the audit.</p></noscript>
+        <noscript><p class="readout">Turn on JavaScript in your browser, then reload this page to use the audit.</p></noscript>
         <figcaption id="batch-caption">
-            Blue ticks mark misses. The bracket shows the strongest window when the scan p-value is below 1. The cutoff is rank 36 of 39 and the scan widths are 4 and 7.
+            Blue ticks mark misses. The bracket shows the strongest window when the scan p-value is below 1. To target 90% coverage, use the 36th smallest of 39 calibration scores as the cutoff. The rank comes from 0.90 × (39 + 1) = 36. The scan checks windows of 4 and 7 positions.
         </figcaption>
     </figure>
 
     <p id="validation"><a href="https://github.com/ByronLi0207/conformal-batch-audit/blob/main/validation/browser.md">How the browser results were checked</a></p>
 
     <h2 id="limitations">Limitations of the audit</h2>
-    <p>The joint guarantee applies to one prespecified batch under joint exchangeability, averaging over calibration and audit draws and tie breaking. With a fixed cutoff, the scan alone can test placement when audit positions are exchangeable conditional on the count. Repeated looks, model updates, adaptive windows and serial dependence require a separate analysis. The displayed window is descriptive.</p>
+    <p>The 5% false-alarm guarantee applies to one prespecified batch in its planned order under joint exchangeability, averaging over calibration and audit draws and tie breaking. A fixed cutoff or sorting by score can change the alarm rate. With a fixed cutoff, the scan alone can test placement when audit positions are exchangeable conditional on the count. Repeated looks, model updates, adaptive windows and serial dependence require a separate analysis. The displayed window is descriptive.</p>
     <p>An additional miss can increase the product p-value because the conditional scan uses a different total. The count-only p-value decreases as misses are added. For intervals that always cover cutoff ties, freeze a closed-endpoint plan with <code>plan --closed</code>.</p>
 
     <h2 id="reproduce">Install</h2>
@@ -80,7 +81,7 @@
         <li><a href="https://doi.org/10.1239/jap/1389370101">Discrete, continuous and conditional multiple-window scan statistics</a></li>
         <li><a href="https://proceedings.mlr.press/v266/retzlaff25a.html">Conformal coverage testing via value-at-risk backtesting</a></li>
     </ul>
-    <footer><a href="https://github.com/ByronLi0207/conformal-batch-audit">ByronLi0207/conformal-batch-audit</a> · MIT licence</footer>
+    <footer><a href="https://github.com/ByronLi0207/conformal-batch-audit">conformal-batch-audit</a> · MIT licence</footer>
 </main>
 </body>
 </html>

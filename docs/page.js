@@ -6,7 +6,7 @@
     const byId = id => document.getElementById(id);
     const result = byId("result");
     if (!audit || !data) {
-        result.textContent = "Audit data could not load. Keep the files in this directory together.";
+        result.textContent = "The audit could not load. Reload the page to try again.";
         return;
     }
 
@@ -21,20 +21,26 @@
         p: audit.evaluate(data.fixtures[key], data).p_product,
     }));
     const percent = (value, digits = 0) => (100 * value).toFixed(digits) + "%";
+    const decimal = new Intl.NumberFormat("en", { maximumSignificantDigits: 3 });
+    const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹";
     const probability = value => {
         const approximate = audit.displayNumber(value);
-        return approximate < 0.001
-            ? approximate.toExponential(2).replace("e-", "e−")
-            : approximate.toFixed(3);
+        if (approximate === 0 || approximate >= 0.001) return decimal.format(approximate);
+        const [coefficient, exponent] = approximate.toExponential(2).split("e-");
+        return `${coefficient} × 10⁻${exponent.replace(/\d/g, digit => superscripts[digit])}`;
     };
     const preset = byId("batch-preset");
     const position = byId("position");
+    const positionPicker = byId("position-picker");
     const miss = byId("miss");
     const chart = byId("audit-chart");
     const plot = byId("chart-plot");
     position.max = batch_size;
+    for (let i = 1; i <= batch_size; i += 1) positionPicker.add(new Option(i, i));
+    for (const row of referenceRows) byId(`intro-${row.key}-p`).textContent = probability(row.p);
 
     let bits = data.fixtures.clustered.slice();
+    let editedBits = null;
     let evaluation = audit.evaluate(bits, data);
     let chartWidth = 0;
 
@@ -146,13 +152,19 @@
 
     function updatePosition() {
         byId("position-value").textContent = position.value;
+        positionPicker.value = position.value;
         miss.checked = Boolean(bits[Number(position.value) - 1]);
         drawChart();
     }
 
     function render() {
         evaluation = audit.evaluate(bits, data);
-        preset.value = Object.keys(presets).find(key => bits.every((bit, i) => bit === presets[key][i])) || "custom";
+        const selected = Object.keys(presets).find(key => bits.every((bit, i) => bit === presets[key][i])) || "custom";
+        if (selected === "custom") {
+            if (editedBits === null) preset.add(new Option("Edited batch", "custom"));
+            editedBits = bits.slice();
+        }
+        preset.value = selected;
         for (const method of comparisonMethods) {
             const p = evaluation["p_" + method];
             const value = byId("p-" + method);
@@ -173,10 +185,14 @@
     }
 
     preset.addEventListener("change", () => {
-        bits = presets[preset.value].slice();
+        bits = (preset.value === "custom" ? editedBits : presets[preset.value]).slice();
         render();
     });
     position.addEventListener("input", updatePosition);
+    positionPicker.addEventListener("change", () => {
+        position.value = positionPicker.value;
+        updatePosition();
+    });
     position.addEventListener("keydown", event => {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
