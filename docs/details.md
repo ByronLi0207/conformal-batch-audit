@@ -8,7 +8,7 @@ Pass `--help` to a subcommand to print its usage and options.
 
 - Use two distinct UTF-8 CSV files and keep the batch in prediction order.
 - Use a `score` column with finite values. A larger score means a worse fit.
-- For intervals, use `y`, `lower`, and `upper` in both files.
+- For intervals, the default headers are `y`, `lower`, and `upper`. With `check --intervals` or `audit` using an interval plan, select different headers with `--actual-column`, `--lower-column`, and `--upper-column`. Each selected name applies to both CSVs.
 - Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed.
 - Use `.` as the decimal point and quote numbers with thousands commas, such as `"1,250.5"`. Convert decimal commas before export.
 
@@ -72,8 +72,8 @@ Tie replay code: 0x1
 
 ## Plan a check for prediction intervals
 
-Create `interval-plan.json` with the `plan` command below. Provide `y`, `lower`, and `upper` in both CSVs. The bounds must come from the same predictor before conformal calibration. The tool scores each row as `max(lower - y, y - upper)` and uses cutoff `q` to form `[lower - q, upper + q]`.
-The default text report shows `q` in the input units. A negative adjustment shrinks the interval.
+Create `interval-plan.json` with the `plan` command below. Use the default headers `y`, `lower`, and `upper` or select your headers when running `audit`. The bounds must come from the same predictor before conformal calibration. The tool scores each row as `max(lower - y, y - upper)` and uses cutoff `q` to form `[lower - q, upper + q]`.
+The text report shows the per-side adjustment `q` in the input units, including with `--details`. A negative adjustment shrinks the interval.
 
 Before looking at outcomes, save the output of `plan` with your expected row counts. It checks the window design and converts coverage to a cutoff rank. Add `--closed` to use literal interval containment, including endpoints. The example CSVs contain synthetic load readings.
 
@@ -94,6 +94,8 @@ Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count a
 ```
 
 Omit `--intervals` in `plan` for score files, or use `check --intervals` for a direct check. Use a known cutoff rank with `plan --rank` in place of `--coverage`. The [plan guide](#save-a-plan-for-score-files) covers replay codes, optional file verification, and JSON fields.
+
+For headers such as `actual`, `lower_90`, and `upper_90`, add `--actual-column actual --lower-column lower_90 --upper-column upper_90` to `check --intervals` or `audit`. Use the same column choices when repeating an audit. Creating an interval plan with input file hashes requires the default headers. For files with custom headers only, create the plan without the CSV paths as shown above, then select the headers on `audit`.
 
 See the [real demand forecast audit](case-isne.md) for a complete example with hourly data.
 
@@ -121,7 +123,7 @@ conformal-batch-audit plan --n-calibration 39 --rank 36 --batch-size 40
 }
 ```
 
-Create `audit-plan.json` with the `plan` command below. Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Follow the [CSV input rules](#input-format). Use `plan --intervals` to freeze `y`, `lower`, and `upper` as the input columns instead. The plan records `input_format: "intervals"` for `audit` to select the parser. Plans without this field use score CSVs. Scientific notation is accepted. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
+Create `audit-plan.json` with the `plan` command below. Fit and freeze the score rule, window widths, batch length and ordering rule before examining outcomes. Follow the [CSV input rules](#input-format). Use `plan --intervals` to record `input_format: "intervals"` so `audit` reads actual values and bounds. Plans without this field use score CSVs. Scientific notation is accepted. File order defines the audit order. A prespecified sort on a variable related to the scores can break exchangeability in that order. [Exact sorting counterexample](../validation/r4_dependence.md#exact-risk-after-sorting)
 
 ```sh
 conformal-batch-audit plan --n-calibration 39 --rank 36 \
@@ -219,7 +221,7 @@ When there is a strongest window, `strongest_window` gives its first and last ro
 
 ## Locate missed predictions
 
-Pass `--misses-output FILE` to `check` or `audit` to write one CSV row per prediction. The UTF-8 CSV keeps the original columns and adds `row_number` (one-based prediction order) and `missed` (`true` or `false`). Interval batches also add `calibrated_lower` and `calibrated_upper`. If any original `y` value differs from its parsed decimal text, the CSV also adds `actual_y` with the parsed values. If a new name is already in use, the added column gets a suffix such as `_2`.
+Pass `--misses-output FILE` to `check` or `audit` to write one CSV row per prediction. The UTF-8 CSV keeps the original columns and adds `row_number` (one-based prediction order) and `missed` (`true` or `false`). Interval batches also add `calibrated_lower` and `calibrated_upper`. If any value in the selected actual column differs from its parsed decimal text, the CSV also adds `actual_y` with the parsed values. If a new name is already in use, the added column gets a suffix such as `_2`.
 
 Choose a new output path. To replace an existing report and keep its file mode, pass `--overwrite-misses-output` with `--misses-output`.
 

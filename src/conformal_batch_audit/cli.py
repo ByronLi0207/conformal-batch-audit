@@ -24,7 +24,9 @@ InputScore = Union[Decimal, Score]
 InputDigests = dict[str, str]
 _ASCII_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _GROUPED_DECIMAL = re.compile(r"[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?")
+_IntervalColumns = tuple[str, str, str]
 _INTERVAL_COLUMNS = ("y", "lower", "upper")
+_INTERVAL_COLUMN_OPTIONS = ("--actual-column", "--lower-column", "--upper-column")
 _INTERVAL_PRECISION = 1000
 _MISS_COLUMNS = ("row_number", "missed")
 _INTERVAL_MISS_COLUMNS = (*_MISS_COLUMNS, "calibrated_lower", "calibrated_upper")
@@ -171,6 +173,7 @@ def _csv_values(
     path: Path, file: TextIO, columns: tuple[str, ...], *,
     records: Optional[_BatchRecords] = None,
     text_columns: tuple[str, ...] = (),
+    missing_columns_hint: str = "",
 ) -> Iterator[tuple[str, tuple[Decimal, ...]]]:
     rows = _csv_rows(path, file, preserve_padding=records is not None and records.preserve_padding)
     header_line, fields, original = next(rows, (1, [], []))
@@ -181,9 +184,12 @@ def _csv_values(
             raise ValueError(f"{path}: line {header_line}, column {name!r}: duplicate header in "
                              f"columns {positions[name] + 1} and {index + 1}; rename or remove one column")
         positions[name] = index
-    for name in (*columns, *text_columns):
-        if name not in positions:
-            raise ValueError(f"{path}: line {header_line}, column {name!r}: missing required column; check the header")
+    missing = [name for name in dict.fromkeys((*columns, *text_columns)) if name not in positions]
+    if missing:
+        label = "column" if len(missing) == 1 else "columns"
+        names = ", ".join(map(repr, missing))
+        raise ValueError(f"{path}: line {header_line}, {label} {names}: missing required {label}. "
+                         f"Rename or add the missing {label} in the CSV header.{missing_columns_hint}")
     if records is not None:
         records.set_header(path, header_line, original, header)
 
@@ -222,34 +228,50 @@ def _interval_context() -> Context:
                    traps=[Inexact, InvalidOperation, Overflow])
 
 
-def _interval_difference(context: Context, left: Decimal, right: Decimal, location: str) -> Decimal:
+def _interval_difference(context: Context, left: Decimal, right: Decimal, location: str, actual: str) -> Decimal:
     try:
         return context.subtract(left, right)
     except DecimalException as error:
-        raise ValueError(f"{location}: difference from y exceeds the exact decimal range "
-                         f"({_INTERVAL_PRECISION} significant digits)") from error
+        raise ValueError(f"{location}: difference from column {actual!r} exceeds the exact decimal range "
+                         f"({_INTERVAL_PRECISION} significant digits). Rescale both CSV files.") from error
 
 
-def _parse_intervals(path: Path, file: TextIO, records: Optional[_BatchRecords] = None) -> list[Decimal]:
+def _parse_intervals(
+    path: Path, file: TextIO, columns: _IntervalColumns, records: Optional[_BatchRecords] = None,
+) -> list[Decimal]:
     """Parse ordered signed distances from outcomes to their base intervals."""
     # Bound the work for extreme exponents while preserving exact score ties.
     context = _interval_context()
+    actual_name, lower_name, upper_name = columns
+    hint = (" With check or audit, use --actual-column, --lower-column, and --upper-column "
+            "to select different names.")
     scores = []
-    for location, (y, lower, upper) in _csv_values(path, file, _INTERVAL_COLUMNS, records=records):
+    for location, (y, lower, upper) in _csv_values(path, file, columns, records=records, missing_columns_hint=hint):
         if lower > upper:
-            raise ValueError(f"{location}, column 'upper': must be greater than or equal to lower")
-        scores.append(max(_interval_difference(context, lower, y, f"{location}, column 'lower'"),
-                          _interval_difference(context, y, upper, f"{location}, column 'upper'")))
+            raise ValueError(f"{location}, column {upper_name!r}: must be greater than or equal to {lower_name}. "
+                             "Correct the bounds or swap the selected bound columns.")
+        scores.append(max(_interval_difference(context, lower, y, f"{location}, column {lower_name!r}", actual_name),
+                          _interval_difference(context, y, upper, f"{location}, column {upper_name!r}", actual_name)))
     return scores
 
 
-def read_intervals(path: Path, *, records: Optional[_BatchRecords] = None) -> list[Decimal]:
+def read_intervals(
+    path: Path, *, records: Optional[_BatchRecords] = None, columns: _IntervalColumns = _INTERVAL_COLUMNS,
+) -> list[Decimal]:
     with path.open(encoding="utf-8-sig", newline="") as file:
-        return _parse_intervals(path, file, records)
+        return _parse_intervals(path, file, columns, records)
+
+
+def _read_input(
+    path: Path, interval_columns: Optional[_IntervalColumns], *, records: Optional[_BatchRecords] = None,
+) -> list[Decimal]:
+    if interval_columns is None:
+        return read_scores(path, records=records)
+    return read_intervals(path, records=records, columns=interval_columns)
 
 
 def _read_fingerprinted_input(
-    path: Path, input_format: str, expected: Optional[str] = None,
+    path: Path, interval_columns: Optional[_IntervalColumns], expected: Optional[str] = None,
     *, records: Optional[_BatchRecords] = None,
 ) -> tuple[list[Decimal], str]:
     # Verify and parse the same bytes so a replacement during audit cannot
@@ -258,9 +280,10 @@ def _read_fingerprinted_input(
     digest = sha256(content).hexdigest()
     if expected is not None and digest != expected:
         raise ValueError(f"{path}: SHA-256 does not match the frozen plan")
-    parse = _parse_intervals if input_format == "intervals" else _parse_scores
     with StringIO(content.decode("utf-8-sig"), newline="") as file:
-        return parse(path, file, records), digest
+        if interval_columns is None:
+            return _parse_scores(path, file, records), digest
+        return _parse_intervals(path, file, interval_columns, records), digest
 
 
 def parse_tie_seed(value: object) -> Optional[int]:
@@ -517,7 +540,7 @@ def print_report(
         metric = "p-value upper bound" if alarm_rule == "product" else "conservative p"
     print(f"{verdict}: {label} {metric} = {shown} (limit {level}). Review {batch}.")
     print(f"Batch: {report['miss_count']}/{plan['batch_size']} missed ({report['coverage']:.1%} covered).")
-    if not details and plan.get("input_format") == "intervals":
+    if plan.get("input_format") == "intervals":
         print(f"Interval adjustment: {report['threshold']} per side (subtract from lower, add to upper).")
     widths = ", ".join(map(str, plan["windows"]))
     unit = "row" if plan["windows"] == [1] else "rows"
@@ -587,17 +610,17 @@ def _calibrated_value(
 
 
 def _write_misses(
-    path: Path, records: _BatchRecords, report: dict, input_format: str, inputs: Sequence[Path],
-    *, overwrite: bool,
+    path: Path, records: _BatchRecords, report: dict, interval_columns: Optional[_IntervalColumns],
+    inputs: Sequence[Path], *, overwrite: bool,
 ) -> None:
     destination = path.resolve()
     exists = destination.exists()
     if any(destination == source.resolve() or (exists and destination.samefile(source)) for source in inputs):
         raise ValueError(f"{path}: misses output matches an input file; choose a different output file")
 
-    intervals = input_format == "intervals"
+    actual_name, lower_name, upper_name = interval_columns or _INTERVAL_COLUMNS
     # The report preserves decimal cutoffs that cannot round-trip as a float.
-    cutoff = Decimal(str(report["threshold"])) if intervals else None
+    cutoff = Decimal(str(report["threshold"])) if interval_columns is not None else None
     misses = set(report["miss_positions"])
     context = _interval_context()
     temporary = None
@@ -610,9 +633,10 @@ def _write_misses(
             writer = csv.writer(file)
             appended: tuple[str, ...] = _MISS_COLUMNS
             include_actual = False
-            if intervals:
+            if cutoff is not None:
                 appended = _INTERVAL_MISS_COLUMNS
-                y_index = next(index for index, name in enumerate(records.header) if name.strip().casefold() == "y")
+                y_index = next(index for index, name in enumerate(records.header)
+                               if name.strip().casefold() == actual_name)
                 include_actual = any(record.fields[y_index] != str(record.values[0]) for record in records.rows)
                 if include_actual:
                     appended = (*appended, "actual_y")
@@ -622,8 +646,8 @@ def _write_misses(
                 if cutoff is not None:
                     y, lower, upper = record.values
                     row.extend((
-                        _calibrated_value(context, lower, cutoff.copy_negate(), record.location, "lower"),
-                        _calibrated_value(context, upper, cutoff, record.location, "upper"),
+                        _calibrated_value(context, lower, cutoff.copy_negate(), record.location, lower_name),
+                        _calibrated_value(context, upper, cutoff, record.location, upper_name),
                     ))
                     if include_actual:
                         row.append(y)
@@ -702,6 +726,22 @@ class _StoreOnce(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
+def _evaluation_interval_columns(args: argparse.Namespace, input_format: str) -> Optional[_IntervalColumns]:
+    if input_format == "score":
+        seen = getattr(args, "_seen_options", ())
+        used = [option for option in _INTERVAL_COLUMN_OPTIONS if option[2:].replace("-", "_") in seen]
+        if used:
+            correction = "use check --intervals" if args.command == "check" else "create a plan with plan --intervals"
+            raise ValueError(f"Column selection requires interval CSVs. Remove {', '.join(used)} or {correction}.")
+        return None
+    columns = (args.actual_column.strip().casefold(), args.lower_column.strip().casefold(),
+               args.upper_column.strip().casefold())
+    for option, name in zip(_INTERVAL_COLUMN_OPTIONS, columns):
+        if not name:
+            raise ValueError(f"{option} needs a nonempty column name from the CSV header")
+    return columns
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="conformal-batch-audit",
@@ -715,7 +755,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="target coverage used to choose the cutoff rank, such as 0.9")
     design.add_argument("--batch-size", type=int, required=True, action=_StoreOnce)
     design.add_argument("--windows", action=_StoreOnce, help=_WINDOW_HELP)
-    design.add_argument("--intervals", action="store_true", help="freeze y, lower and upper as the CSV format")
+    design.add_argument("--intervals", action="store_true", help="freeze interval CSVs as the input format")
     design.add_argument("--alpha", default="0.05", action=_StoreOnce)
     design.add_argument("--tie-seed", action=_StoreOnce, help="optional hexadecimal code for replaying tied scores")
     design.add_argument("--closed", action="store_true", help="freeze closed endpoints for cutoff ties")
@@ -736,7 +776,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     quick.add_argument("--calibration", type=Path, required=True, action=_StoreOnce)
     quick.add_argument("--batch", type=Path, required=True, action=_StoreOnce)
     quick.add_argument("--intervals", action="store_true",
-                       help="read y, lower and upper columns in both files instead of score")
+                       help="read actual values and interval limits in both files instead of score")
     quick.add_argument("--coverage", required=True, action=_StoreOnce,
                        help="target coverage of the prediction sets, such as 0.9")
     quick.add_argument("--windows", action=_StoreOnce, help=_WINDOW_HELP)
@@ -759,9 +799,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     compare = sub.add_parser("compare-intervals", help="compare coverage and width on matching targets from two versions")
     for intervals in (issued, grouped, compare):
         intervals.add_argument("--batch", type=Path, required=True, action=_StoreOnce, help="CSV of issued intervals")
-        intervals.add_argument("--actual-column", default="y", action=_StoreOnce, help="actual value column (default: y)")
-        intervals.add_argument("--lower-column", default="lower", action=_StoreOnce, help="lower limit column (default: lower)")
-        intervals.add_argument("--upper-column", default="upper", action=_StoreOnce, help="upper limit column (default: upper)")
+    for intervals in (audit, quick, issued, grouped, compare):
+        for option, default, label in zip(_INTERVAL_COLUMN_OPTIONS, _INTERVAL_COLUMNS,
+                                          ("actual value", "lower limit", "upper limit")):
+            intervals.add_argument(option, default=default, action=_StoreOnce,
+                                   help=f"{label} column (default: {default})")
     for intervals in (issued, compare):
         intervals.add_argument("--time-column", default="timestamp", action=_StoreOnce,
                                help="target date or time column (default: timestamp)")
@@ -834,9 +876,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             records = _BatchRecords(args.id_column, args.misses_output is not None, json_output=args.json)
         if args.command == "check":
             input_format = "intervals" if args.intervals else "score"
-            read_input = read_intervals if args.intervals else read_scores
-            calibration = read_input(args.calibration)
-            batch = read_input(args.batch, records=records)
+            interval_columns = _evaluation_interval_columns(args, input_format)
+            calibration = _read_input(args.calibration, interval_columns)
+            batch = _read_input(args.batch, interval_columns, records=records)
             plan = direct_plan(len(calibration), len(batch), parse_coverage(args.coverage),
                                parse_windows(args.windows))
             preflight_plan(plan)
@@ -862,8 +904,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             preflight_plan(plan)
             digests = None
             if args.calibration is not None:
-                calibration, cal_digest = _read_fingerprinted_input(args.calibration, input_format)
-                batch, batch_digest = _read_fingerprinted_input(args.batch, input_format)
+                interval_columns = _INTERVAL_COLUMNS if args.intervals else None
+                calibration, cal_digest = _read_fingerprinted_input(args.calibration, interval_columns)
+                batch, batch_digest = _read_fingerprinted_input(args.batch, interval_columns)
                 _check_input_sizes(plan, len(calibration), len(batch))
                 digests = {"calibration": cal_digest, "batch": batch_digest}
             print(json.dumps(plan_payload(plan, alpha, tie_seed, digests, settings=settings), indent=2))
@@ -876,13 +919,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     raise ValueError("plan SHA-256 must be a 64-digit hexadecimal fingerprint")
             plan, alpha, tie_seed, digests, settings = _read_frozen_plan(args.plan, expected_sha256)
             input_format = settings.input_format if settings is not None else "score"
+            interval_columns = _evaluation_interval_columns(args, input_format)
             if digests is None:
-                read_input = read_intervals if input_format == "intervals" else read_scores
-                calibration = read_input(args.calibration)
-                batch = read_input(args.batch, records=records)
+                calibration = _read_input(args.calibration, interval_columns)
+                batch = _read_input(args.batch, interval_columns, records=records)
             else:
-                calibration, _ = _read_fingerprinted_input(args.calibration, input_format, digests["calibration"])
-                batch, _ = _read_fingerprinted_input(args.batch, input_format, digests["batch"], records=records)
+                calibration, _ = _read_fingerprinted_input(args.calibration, interval_columns, digests["calibration"])
+                batch, _ = _read_fingerprinted_input(args.batch, interval_columns, digests["batch"], records=records)
             report = score_report(plan, alpha, tie_seed, calibration, batch,
                                   closed=args.closed, input_sha256=digests, settings=settings)
             if expected_sha256 is not None:
@@ -891,7 +934,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             inputs = [args.calibration, args.batch]
             if args.command == "audit":
                 inputs.append(args.plan)
-            _write_misses(args.misses_output, records, report, input_format, inputs,
+            _write_misses(args.misses_output, records, report, interval_columns, inputs,
                           overwrite=args.overwrite_misses_output)
         alert = report["alert"] if "alert" in report else report["product_alert"]
         if args.json:
