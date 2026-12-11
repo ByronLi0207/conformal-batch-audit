@@ -12,7 +12,7 @@ Pass `--help` to a subcommand to print its usage and options.
 - Headers must be unique after ignoring case and surrounding spaces. Extra columns and blank lines are allowed. Multiple blank headers at the end are ignored when their cells are empty.
 - Use `.` as the decimal point and quote numbers with thousands commas, such as `"1,250.5"`. Convert decimal commas before export.
 - For issued interval reports, fill missing measurements from the source before running. A blank required value stops the report.
-- Reports read a slash date with the year last as month/day/year. Before export, convert day-first dates to `YYYY-MM-DD` and day-first timestamps to ISO, for example `09/12/2026 19:00` to `2026-12-09T19:00`.
+- Reports read year-last slash dates as month/day/year by default. With `review-intervals` and `summarize-intervals`, use `--day-first` for day/month/year dates and timestamps. For other reports, convert day-first values to ISO before export.
 
 ## Check score files
 
@@ -298,6 +298,24 @@ Wrote issued-no-model.csv.
 
 CSV is UTF-8 with a byte order mark for Excel. Import keys with leading zeros as text. For sharing, use `--format markdown --output issued-review.md` in place of `--output issued-review.csv`. The Markdown report shows the source keys, directions, and amounts, with shared input fields above the table. Use `--overwrite-output` to replace a report.
 
+The [synthetic parcel export](../examples/synthetic-parcel-week.csv) uses day/month/year for local target times. With `--day-first`, the CSV keeps the original target time and adds its ISO form in `Review time`.
+
+```sh
+conformal-batch-audit review-intervals --batch examples/synthetic-parcel-week.csv \
+  --actual-column 'Actual Parcels' --lower-column 'P05 Parcels' --upper-column 'P95 Parcels' \
+  --time-column 'Target Time' --model-column 'Model Version' --day-first --unit parcels \
+  --output parcel-review.csv
+```
+
+```text
+Original interval coverage: 83.3% (35/42 covered).
+Outside the interval: 3 below, 4 above.
+Largest miss: 420 parcels above the upper limit at 2026-09-10T00:00:00 (model sort-v3).
+Model column: Model Version.
+Slash dates with the year last use day/month/year.
+Wrote parcel-review.csv.
+```
+
 ## Summarize issued intervals by day
 
 Use the [synthetic two-day example](../examples/synthetic-dayahead-two-days.csv) to summarize 48 hours from two invented operating days. Supply one CSV row per hour in each group. The command uses the original issued limits, with endpoint hits counted as covered.
@@ -451,6 +469,29 @@ Wrote weekly-handoff.md.
 ```
 
 In the B071 r3.1 row, the longest run is `6 h above`, from `B071-20261204-2100-r3.1` to `B071-20261205-0200-r3.1`. Grouping by `trade_date` instead gives two runs of `3 h above`. Use the start and end keys from the weekly row in the handoff.
+
+For an export with an operating date, pass `--by-week` to derive `Week starting` from the first `--group-by` column. Consecutive misses can run through midnight within the same Monday-through-Sunday week.
+
+```sh
+conformal-batch-audit summarize-intervals --batch examples/synthetic-parcel-week.csv \
+  --actual-column 'Actual Parcels' --lower-column 'P05 Parcels' --upper-column 'P95 Parcels' \
+  --group-by 'Operating Date,Sort Line,Model Version' --id-column 'Forecast ID' \
+  --time-column 'Target Time' --interval-minutes 60 --day-first --by-week --unit parcels \
+  --format markdown --output parcel-week.md
+```
+
+```text
+Original interval coverage: 83.3% (35/42 forecasts) across 2 groups.
+Weeks start on Monday, using Operating Date.
+Slash dates with the year last use day/month/year.
+Sampling interval is 60 minutes using Target Time.
+Wrote parcel-week.md.
+```
+
+| Week starting | Sort Line | Forecasts covered | Below lower limit | Above upper limit | Largest miss (parcels) | Largest miss record key (Forecast ID) | Longest miss run | First run key (Forecast ID) | Last run key (Forecast ID) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-09-07 | 01 | 17/21 (80.95%) | 1 | 3 | 420 above | L01-20260910-0000 | 3 h above | L01-20260909-2300 | L01-20260910-0100 |
+| 2026-09-07 | 02 | 18/21 (85.71%) | 2 | 1 | 240 below | L02-20260912-0000 | 2 h below | L02-20260911-2300 | L02-20260912-0000 |
 
 ## Reconcile peak forecasts before sign-off
 

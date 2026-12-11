@@ -13,25 +13,28 @@ from urllib.parse import quote
 
 _DATE_HELP = "use YYYY-MM-DD, YYYY/MM/DD, or month-first M/D/YYYY"
 _DAY_FIRST_HELP = "convert day-first dates to YYYY-MM-DD"
+_DAY_FIRST_DATE_HELP = "use YYYY-MM-DD, YYYY/MM/DD, or day-first D/M/YYYY"
 
 
-def parse_date(value: str) -> date:
-    for pattern in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y"):
+def parse_date(value: str, *, day_first: bool = False) -> date:
+    slash_format = "%d/%m/%Y" if day_first else "%m/%d/%Y"
+    for pattern in ("%Y-%m-%d", "%Y/%m/%d", slash_format):
         try:
             return datetime.strptime(value.strip(), pattern).date()
         except ValueError:
             continue
-    raise ValueError(f"invalid date {value!r}; {_DATE_HELP}; {_DAY_FIRST_HELP}")
+    hint = _DAY_FIRST_DATE_HELP if day_first else f"{_DATE_HELP}; {_DAY_FIRST_HELP}"
+    raise ValueError(f"invalid date {value!r}; {hint}")
 
 
-def parse_timestamp(value: str) -> str:
+def parse_timestamp(value: str, *, day_first: bool = False) -> str:
     literal = value.strip()
     if "T" not in literal and not any(c.isspace() for c in literal):
-        return parse_date(literal).isoformat()
+        return parse_date(literal, day_first=day_first).isoformat()
 
     try:
         day, clock = literal.replace("T", " ", 1).split(maxsplit=1)
-        day = parse_date(day).isoformat()
+        day = parse_date(day, day_first=day_first).isoformat()
         iso = clock[:-1] + "+00:00" if clock.endswith("Z") else clock
         try:
             timestamp = datetime.fromisoformat(f"{day}T{iso}")
@@ -44,19 +47,21 @@ def parse_timestamp(value: str) -> str:
             return timestamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         return timestamp.isoformat()
     except (ValueError, OverflowError) as error:
+        hint = f"({_DAY_FIRST_DATE_HELP})" if day_first else f"({_DATE_HELP}); {_DAY_FIRST_HELP}"
         raise ValueError(f"invalid timestamp {value!r}; use an ISO timestamp such as 2026-10-19T22:00Z "
-                         f"or a date with an optional time ({_DATE_HELP}); {_DAY_FIRST_HELP}") from error
+                         f"or a date with an optional time {hint}") from error
 
 
-def parse_target_time(value: str) -> datetime:
+def parse_target_time(value: str, *, day_first: bool = False) -> datetime:
     try:
-        timestamp = parse_timestamp(value)
+        timestamp = parse_timestamp(value, day_first=day_first)
         if "T" in timestamp:
             return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
     except ValueError:
         pass
+    example = "19/10/2026 3:00 PM" if day_first else f"10/19/2026 3:00 PM; {_DAY_FIRST_HELP}"
     raise ValueError(f"invalid target time {value.strip()!r}; include a clock time such as "
-                     f"2026-10-19T22:00Z or 10/19/2026 3:00 PM; {_DAY_FIRST_HELP}")
+                     f"2026-10-19T22:00Z or {example}")
 
 
 def _markdown_text(value: object) -> str:

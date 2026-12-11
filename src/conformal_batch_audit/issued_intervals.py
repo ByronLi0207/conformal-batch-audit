@@ -12,6 +12,7 @@ from .report_io import parse_date, parse_target_time, parse_timestamp, write_rep
 
 _MODEL_COLUMN = "model_version"
 _MODEL_ALIASES = ("model version", "model")
+_DAY_FIRST_SETTING = "Slash dates with the year last use day/month/year."
 
 
 def _read_issued_records(
@@ -84,7 +85,7 @@ def _unit_label(unit: str) -> str:
 
 def review_intervals(
     batch: Path, numeric_columns: tuple[str, str, str], time_column: str, model_column: Optional[str], unit: str,
-    *, output: Path, markdown: bool, overwrite: bool,
+    *, output: Path, markdown: bool, overwrite: bool, day_first: bool = False,
 ) -> None:
     unit = _unit_label(unit)
     actual, lower, upper = (column.strip().casefold() for column in numeric_columns)
@@ -117,7 +118,7 @@ def review_intervals(
         _check_limits(record, upper)
         source_time = record.fields[time_index].strip()
         try:
-            timestamp = parse_timestamp(source_time)
+            timestamp = parse_timestamp(source_time, day_first=day_first)
         except ValueError as error:
             raise ValueError(f"{record.location}, column {time_name!r}: {error}") from error
         # Minute-precision ISO times already show the same time without the trailing zero seconds.
@@ -142,7 +143,8 @@ def review_intervals(
         f"Largest miss: {largest_description}.",
     )
     columns = [index for index in range(len(names)) if any(record.fields[index].strip() for record in records.rows)]
-    preamble = list(summary)
+    settings = [_DAY_FIRST_SETTING] if day_first else []
+    preamble = [*summary, *settings]
     if markdown:
         numeric_indices = {indices[name] for name in (actual, lower, upper)} - {time_index, model_index}
         columns = [index for index in columns if index not in numeric_indices]
@@ -174,7 +176,7 @@ def review_intervals(
         for record, row in zip(records.rows, rows)
     )
     write_report(output, header, export_rows, [batch], markdown=markdown, overwrite=overwrite, preamble=preamble)
-    print(*summary, f"Model column: {model_label or 'none'}.", f"Wrote {output}.", sep="\n")
+    print(*summary, f"Model column: {model_label or 'none'}.", *settings, f"Wrote {output}.", sep="\n")
 
 
 def _longest_miss_run(
@@ -201,7 +203,7 @@ def _longest_miss_run(
 def summarize_intervals(
     batch: Path, numeric_columns: tuple[str, str, str], group_by: str, id_column: str, unit: str,
     *, output: Path, markdown: bool, overwrite: bool, time_column: Optional[str] = None,
-    interval_minutes: Optional[int] = None,
+    interval_minutes: Optional[int] = None, day_first: bool = False, by_week: bool = False,
 ) -> None:
     unit = _unit_label(unit)
     if (time_column is None) != (interval_minutes is None):
@@ -255,16 +257,18 @@ def summarize_intervals(
     context = _interval_context()
     for record in records.rows:
         try:
-            day = parse_date(record.fields[day_index]).isoformat()
+            day = parse_date(record.fields[day_index], day_first=day_first)
         except ValueError as error:
             raise ValueError(f"{record.location}, column {groups[0]!r}: {error}") from error
+        if by_week:
+            day -= timedelta(days=day.weekday())
         _check_limits(record, upper)
         direction, amount = _outside_interval(record, actual, context)
-        key = (day, *(record.fields[index] for index in group_indices))
+        key = (day.isoformat(), *(record.fields[index] for index in group_indices))
         record_key = record.fields[id_index]
         if time_index is not None:
             try:
-                target = parse_target_time(record.fields[time_index])
+                target = parse_target_time(record.fields[time_index], day_first=day_first)
             except ValueError as error:
                 raise ValueError(f"{record.location}, column {time_name!r}: {error}") from error
             targets = targets_by_group[key]
@@ -277,7 +281,12 @@ def summarize_intervals(
             targets[target] = (direction, record_key)
         grouped[key].append((direction, amount, record_key))
 
-    group_labels = [labels[day_index], *(labels[index] for index in group_indices)]
+    day_label = labels[day_index]
+    other_labels = [labels[index] for index in group_indices]
+    if by_week:
+        settings.append(f"Weeks start on Monday, using {_one_line(day_label)}.")
+        day_label = _append_headers(other_labels, ("Week starting",))[-1]
+    group_labels = [day_label, *other_labels]
     included = list(range(len(group_labels)))
     shared = []
     if markdown:
@@ -287,9 +296,10 @@ def summarize_intervals(
                 included.remove(index)
                 shared.append(f"{_one_line(group_labels[index])} = {_one_line(next(iter(values)))}")
 
-    covered_label, total_label = ("Hours covered", "Total hours") if interval is None else (
-        "Forecasts covered", "Total forecasts",
-    )
+    if by_week or interval is not None:
+        covered_label, total_label = "Forecasts covered", "Total forecasts"
+    else:
+        covered_label, total_label = "Hours covered", "Total hours"
     headings = [covered_label] if markdown else [covered_label, total_label, "Coverage (%)"]
     headings.extend(("Below lower limit", "Above upper limit"))
     rows = []
@@ -341,6 +351,8 @@ def summarize_intervals(
     actual_label, lower_label, upper_label = (_one_line(labels[indices[name]]) for name in (actual, lower, upper))
     preamble = [summary, f"Source file is {_one_line(batch.name)}. Endpoints count as covered.",
                 f"Columns for actual, lower limit, and upper limit are {actual_label}, {lower_label}, and {upper_label}."]
+    if day_first:
+        settings.append(_DAY_FIRST_SETTING)
     if time_index is not None:
         settings.append(f"Sampling interval is {interval_minutes} minutes using {_one_line(labels[time_index])}.")
     preamble.extend(settings)

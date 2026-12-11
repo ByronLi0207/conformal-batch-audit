@@ -20,6 +20,63 @@ def summarize(batch: Path, output: Path, *extra: str,
     ])
 
 
+def test_day_first_reads_slash_dates_in_both_issued_reports(tmp_path):
+    batch = tmp_path / 'issued.csv'
+    review = tmp_path / 'review.csv'
+    daily = tmp_path / 'daily.csv'
+    batch.write_text(
+        TIMED_HEADER +
+        '07/09/2026,0007,v2,0001,41,33,40,,07/09/2026 00:00\n'
+        '2026-09-07,0007,v2,0002,42,33,40,,2026-09-07T01:00\n'
+        '13/09/2026,0007,v2,0003,40,33,40,,13/09/2026 08:00\n',
+        encoding='utf-8',
+    )
+
+    assert main([
+        'review-intervals', '--batch', str(batch), '--output', str(review), '--unit', 'MW',
+        '--actual-column', 'Actual MW', '--lower-column', 'Low MW', '--upper-column', 'High MW',
+        '--time-column', 'Target Time', '--day-first',
+    ]) == 0
+    with review.open(encoding='utf-8-sig', newline='') as file:
+        assert [row['Review time'] for row in csv.DictReader(file)] == [
+            '2026-09-07T00:00:00', '2026-09-07T01:00:00', '2026-09-13T08:00:00',
+        ]
+
+    assert summarize(batch, daily, '--day-first', '--time-column', 'Target Time', '--interval-minutes', '60') == 0
+    with daily.open(encoding='utf-8-sig', newline='') as file:
+        rows = list(csv.DictReader(file))
+    assert [(row['Operating Date'], row['Total forecasts'], row['Longest miss run (minutes)']) for row in rows] == [
+        ('2026-09-07', '2', '120'), ('2026-09-13', '1', ''),
+    ]
+
+
+def test_by_week_keeps_overnight_runs_and_splits_monday_boundary(tmp_path):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'weekly.csv'
+    batch.write_text(
+        TIMED_HEADER +
+        '2026-09-12,0007,v2,0001,41,33,40,,2026-09-12T23:00\n'
+        '2026-09-13,0007,v2,0002,42,33,40,,2026-09-13T00:00\n'
+        '2026-09-13,0007,v2,0003,43,33,40,,2026-09-13T01:00\n'
+        '2026-09-13,0007,v2,0004,41,33,40,,2026-09-13T22:00\n'
+        '2026-09-13,0007,v2,0005,41,33,40,,2026-09-13T23:00\n'
+        '2026-09-14,0007,v2,0006,41,33,40,,2026-09-14T00:00\n'
+        '2026-09-14,0007,v2,0007,41,33,40,,2026-09-14T01:00\n',
+        encoding='utf-8',
+    )
+
+    assert summarize(batch, output, '--by-week', '--time-column', 'Target Time', '--interval-minutes', '60') == 0
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        reader = csv.DictReader(file)
+        assert reader.fieldnames[:3] == ['Week starting', 'Feeder ID', 'Model Version']
+        rows = list(reader)
+    assert [(row['Week starting'], row['Total forecasts'], row['Longest miss run (minutes)'],
+             row['First run key (Reading ID)'], row['Last run key (Reading ID)']) for row in rows] == [
+        ('2026-09-07', '5', '180', '0001', '0003'),
+        ('2026-09-14', '2', '120', '0006', '0007'),
+    ]
+
+
 def test_csv_counts_by_operating_day_feeder_and_model(tmp_path, capsys):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'daily.csv'

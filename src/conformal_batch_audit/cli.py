@@ -875,6 +875,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for intervals in (issued, compare):
         intervals.add_argument("--time-column", default="timestamp", action=_StoreOnce,
                                help="target date or time column (default: timestamp)")
+    for intervals in (issued, grouped):
+        intervals.add_argument("--day-first", action="store_true",
+                               help="read slash dates with the year last as day/month/year")
     issued.add_argument("--model-column", action=_StoreOnce,
                         help="model version column (defaults to model_version, Model Version, or Model if present)")
     compare.add_argument("--model-column", default="model_version", action=_StoreOnce,
@@ -882,6 +885,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     grouped.add_argument("--group-by", required=True, action=_StoreOnce, metavar="COLUMNS",
                          help="comma-separated group columns, starting with the operating date column. "
                               "A model_version group column is optional if absent.")
+    grouped.add_argument("--by-week", action="store_true",
+                         help="group by Monday of the first --group-by date column")
     grouped.add_argument("--id-column", required=True, action=_StoreOnce, metavar="COLUMN",
                          help="source record key for the largest miss and any reported run endpoints")
     grouped.add_argument("--time-column", action=_StoreOnce, metavar="COLUMN",
@@ -927,7 +932,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
             review_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
                              args.time_column, args.model_column, args.unit,
-                             output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output)
+                             output=args.output, markdown=args.format == "markdown", overwrite=args.overwrite_output,
+                             day_first=args.day_first)
             return 0
         if args.command == "summarize-intervals":
             from .issued_intervals import summarize_intervals
@@ -935,7 +941,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             summarize_intervals(args.batch, (args.actual_column, args.lower_column, args.upper_column),
                                 args.group_by, args.id_column, args.unit, output=args.output,
                                 markdown=args.format == "markdown", overwrite=args.overwrite_output,
-                                time_column=args.time_column, interval_minutes=args.interval_minutes)
+                                time_column=args.time_column, interval_minutes=args.interval_minutes,
+                                day_first=args.day_first, by_week=args.by_week)
             return 0
         if args.command == "compare-intervals":
             from .interval_comparison import compare_intervals
