@@ -10,6 +10,10 @@ from .cli import _BatchRecord, _BatchRecords, _append_headers, _csv_values, _int
 from .report_io import parse_date, parse_target_time, parse_timestamp, write_report
 
 
+_MODEL_COLUMN = "model_version"
+_MODEL_ALIASES = ("model version", "model")
+
+
 def _read_issued_records(
     batch: Path, numeric_columns: tuple[str, ...], text_columns: tuple[str, ...], *, allow_empty: bool = False,
     missing_columns_hint: str = "",
@@ -27,6 +31,26 @@ def _read_issued_records(
     except UnicodeError as error:
         raise ValueError(f"{batch}: cannot read the CSV as UTF-8; export it as UTF-8 CSV") from error
     return records
+
+
+def _default_model_index(
+    batch: Path, records: _BatchRecords, indices: dict[str, int], selection: str,
+) -> Optional[int]:
+    index = indices.get(_MODEL_COLUMN)
+    if index is None:
+        aliases = [indices[name] for name in _MODEL_ALIASES if name in indices]
+        if not aliases:
+            return None
+        if len(aliases) > 1:
+            labels = ", ".join(repr(_one_line(records.header[alias])) for alias in aliases)
+            raise ValueError(f"{batch}: multiple headers match model_version ({labels}). "
+                             f"Select a column by its header in {selection}.")
+        index = aliases[0]
+    for record in records.rows:
+        if not record.fields[index].strip():
+            name = records.header[index].strip().casefold()
+            raise ValueError(f"{record.location}, column {name!r}: missing value; enter a value for this row")
+    return index
 
 
 def _check_limits(record: _BatchRecord, upper: str) -> None:
@@ -57,19 +81,25 @@ def _unit_label(unit: str) -> str:
 
 
 def review_intervals(
-    batch: Path, numeric_columns: tuple[str, str, str], time_column: str, model_column: str, unit: str,
+    batch: Path, numeric_columns: tuple[str, str, str], time_column: str, model_column: Optional[str], unit: str,
     *, output: Path, markdown: bool, overwrite: bool,
 ) -> None:
     unit = _unit_label(unit)
     actual, lower, upper = (column.strip().casefold() for column in numeric_columns)
-    time_name, model_name = time_column.strip().casefold(), model_column.strip().casefold()
+    time_name = time_column.strip().casefold()
+    model_name = model_column.strip().casefold() if model_column is not None else None
+    text_columns = (time_name,) if model_name is None else (time_name, model_name)
     records = _read_issued_records(
-        batch, (actual, lower, upper), (time_name, model_name),
+        batch, (actual, lower, upper), text_columns,
         missing_columns_hint=" Select custom time and version headers with --time-column and --model-column.",
     )
 
     names = [field.strip().casefold() for field in records.header]
-    time_index, model_index = names.index(time_name), names.index(model_name)
+    indices = {name: index for index, name in enumerate(names)}
+    time_index = indices[time_name]
+    model_index = (_default_model_index(batch, records, indices, "--model-column")
+                   if model_name is None else indices[model_name])
+    model_label = _one_line(records.header[model_index]) if model_index is not None else None
     counts = {"Covered": 0, "Below lower limit": 0, "Above upper limit": 0}
     context = _interval_context()
     largest = Decimal(0)
@@ -92,8 +122,9 @@ def review_intervals(
             below = direction == "Below lower limit"
             limit = "the lower limit" if below else "the upper limit"
             side = "below" if below else "above"
-            model = _one_line(record.fields[model_index])
-            largest_description = f"{amount} {unit} {side} {limit} at {timestamp} (model {model})"
+            largest_description = f"{amount} {unit} {side} {limit} at {timestamp}"
+            if model_index is not None:
+                largest_description += f" (model {_one_line(record.fields[model_index])})"
         counts[direction] += 1
         rows.append((timestamp, direction, amount))
 
@@ -106,13 +137,14 @@ def review_intervals(
     columns = [index for index in range(len(names)) if any(record.fields[index].strip() for record in records.rows)]
     preamble = list(summary)
     if markdown:
-        numeric_indices = {names.index(name) for name in (actual, lower, upper)} - {time_index, model_index}
+        numeric_indices = {indices[name] for name in (actual, lower, upper)} - {time_index, model_index}
         columns = [index for index in columns if index not in numeric_indices]
-        actual_label, lower_label, upper_label, time_label, model_label = (
-            _one_line(records.header[names.index(name)]) for name in (actual, lower, upper, time_name, model_name)
+        actual_label, lower_label, upper_label, time_label = (
+            _one_line(records.header[indices[name]]) for name in (actual, lower, upper, time_name)
         )
+        model_mapping = f", model '{model_label}'" if model_label is not None else ""
         preamble.append(f"Endpoints count as covered. Columns used: actual '{actual_label}', lower '{lower_label}', "
-                        f"upper '{upper_label}', time '{time_label}', model '{model_label}'.")
+                        f"upper '{upper_label}', time '{time_label}'{model_mapping}.")
         shared = []
         table_columns = []
         for index in columns:
@@ -135,7 +167,7 @@ def review_intervals(
         for record, row in zip(records.rows, rows)
     )
     write_report(output, header, export_rows, [batch], markdown=markdown, overwrite=overwrite, preamble=preamble)
-    print(*summary, f"Wrote {output}.", sep="\n")
+    print(*summary, f"Model column: {model_label or 'none'}.", f"Wrote {output}.", sep="\n")
 
 
 def _longest_miss_run(
@@ -183,11 +215,25 @@ def summarize_intervals(
         raise ValueError("--group-by needs distinct columns; list each column once")
     id_name = id_column.strip().casefold()
     time_name = time_column.strip().casefold() if time_column is not None else None
-    text_columns = (*groups, id_name) if time_name is None else (*groups, id_name, time_name)
+    optional_model = _MODEL_COLUMN in groups[1:]
+    required_groups = tuple(name for name in groups if name != _MODEL_COLUMN) if optional_model else groups
+    text_columns = (*required_groups, id_name) if time_name is None else (*required_groups, id_name, time_name)
     records = _read_issued_records(batch, (actual, lower, upper), text_columns)
 
     labels = [field.strip() for field in records.header]
     indices = {label.casefold(): index for index, label in enumerate(labels)}
+    settings = []
+    if optional_model:
+        model_index = _default_model_index(batch, records, indices, "--group-by")
+        if model_index is None:
+            groups = required_groups
+            settings.append("Model column: none.")
+        else:
+            model_name = labels[model_index].casefold()
+            if model_name in required_groups:
+                raise ValueError("--group-by needs distinct columns; the model alias is already listed")
+            groups = tuple(model_name if name == _MODEL_COLUMN else name for name in groups)
+            settings.append(f"Model column: {_one_line(labels[model_index])}.")
     day_index, *group_indices = (indices[name] for name in groups)
     id_index = indices[id_name]
     time_index = indices[time_name] if time_name is not None else None
@@ -282,10 +328,9 @@ def summarize_intervals(
     actual_label, lower_label, upper_label = (_one_line(labels[indices[name]]) for name in (actual, lower, upper))
     preamble = [summary, f"Source file is {_one_line(batch.name)}. Endpoints count as covered.",
                 f"Columns for actual, lower limit, and upper limit are {actual_label}, {lower_label}, and {upper_label}."]
-    settings = []
     if time_index is not None:
         settings.append(f"Sampling interval is {interval_minutes} minutes using {_one_line(labels[time_index])}.")
-        preamble.extend(settings)
+    preamble.extend(settings)
     if shared:
         preamble.append("Shared group keys are " + ", ".join(shared) + ".")
     header = _append_headers([group_labels[index] for index in included], headings)

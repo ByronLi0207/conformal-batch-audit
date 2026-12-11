@@ -45,7 +45,7 @@ def test_original_coverage_directions_amounts_and_keys(tmp_path, capsys):
         'Outside the interval: 1 below, 2 above.',
         'Largest miss: 45.5 MW above the upper limit at 2026-10-20T00:00:00Z (model v02).',
     ]
-    assert printed[3:] == [f'Wrote {output}.']
+    assert printed[3:] == ['Model column: Model Version.', f'Wrote {output}.']
     with output.open(encoding='utf-8-sig', newline='') as file:
         header, *rows = csv.reader(file)
     assert header == [*headers, 'Review time', 'Direction_2', 'Amount outside interval (MW)']
@@ -93,6 +93,42 @@ def test_excel_padding_columns_do_not_block_handoff(tmp_path):
     assert row[5:] == ['000733', 'Above upper limit', '26.75']
 
 
+def test_model_header_is_optional_and_canonical_header_wins(tmp_path, capsys):
+    for models, model_values, expected_column, expected_version in (
+        ([], [], None, None),
+        (['Model'], ['v1'], 'Model', 'v1'),
+        (['Model', 'model_version', 'Model Version'], ['older', 'v2', 'draft'], 'model_version', 'v2'),
+    ):
+        batch = tmp_path / 'issued.csv'
+        review_output = tmp_path / 'review.csv'
+        summary_output = tmp_path / 'summary.csv'
+        with batch.open('w', encoding='utf-8-sig', newline='') as file:
+            writer = csv.writer(file)
+            writer.writerow(['timestamp', 'Operating Date', 'Reading ID', 'Actual kW', 'P10 kW', 'P90 kW',
+                             'Model Notes', *models])
+            writer.writerow(['2026-12-11T14:00Z', '2026-12-11', '0008', '1,290', '1,200', '1,250',
+                             'for review', *model_values])
+        options = ['--batch', str(batch), '--unit', 'kW', '--actual-column', 'Actual kW',
+                   '--lower-column', 'P10 kW', '--upper-column', 'P90 kW', '--overwrite-output']
+        model_source = f'Model column: {expected_column or "none"}.'
+
+        assert main(['review-intervals', *options, '--output', str(review_output)]) == 0
+        review_text = capsys.readouterr().out
+        model_suffix = f' (model {expected_version})' if expected_version else ''
+        assert f'Largest miss: 40 kW above the upper limit at 2026-12-11T14:00:00Z{model_suffix}.' in review_text
+        assert model_source in review_text
+
+        assert main(['summarize-intervals', *options, '--output', str(summary_output),
+                     '--group-by', 'Operating Date,model_version', '--id-column', 'Reading ID']) == 0
+        assert model_source in capsys.readouterr().out
+        with summary_output.open(encoding='utf-8-sig', newline='') as file:
+            header, row = csv.reader(file)
+        assert header[:2] == ['Operating Date', expected_column or 'Hours covered']
+        if expected_column:
+            assert row[1] == expected_version
+        assert row[-2:] == ['40', '0008']
+
+
 def test_populated_unnamed_trailing_column_requires_a_header(tmp_path, capsys):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'handoff.csv'
@@ -107,7 +143,7 @@ def test_populated_unnamed_trailing_column_requires_a_header(tmp_path, capsys):
 
 
 @pytest.mark.parametrize(('command', 'extra', 'expected'), [
-    ('review-intervals', [], "'y', 'lower', 'upper', 'timestamp', 'model_version'"),
+    ('review-intervals', [], "'y', 'lower', 'upper', 'timestamp'"),
     ('summarize-intervals', ['--group-by', 'Target Hour', '--id-column', 'Area ID'], "'y', 'lower', 'upper'"),
 ])
 def test_issued_reports_explain_how_to_map_spreadsheet_headers(tmp_path, capsys, command, extra, expected):

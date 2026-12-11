@@ -63,6 +63,7 @@ class _BatchRecords:
         self.preserve_padding = export or (json_output and id_column is not None)
         self.header: list[str] = []
         self.rows: list[_BatchRecord] = []
+        self.interval_distances: Optional[list[tuple[Decimal, Decimal]]] = None if json_output else []
         self.ids: list[str] = []
         self.id_index: Optional[int] = None
         self.id_label = ""
@@ -264,8 +265,11 @@ def _parse_intervals(
         if lower > upper:
             raise ValueError(f"{location}, column {upper_name!r}: must be greater than or equal to {lower_name}. "
                              "Correct the bounds or swap the selected bound columns.")
-        scores.append(max(_interval_difference(context, lower, y, f"{location}, column {lower_name!r}", actual_name),
-                          _interval_difference(context, y, upper, f"{location}, column {upper_name!r}", actual_name)))
+        below = _interval_difference(context, lower, y, f"{location}, column {lower_name!r}", actual_name)
+        above = _interval_difference(context, y, upper, f"{location}, column {upper_name!r}", actual_name)
+        scores.append(max(below, above))
+        if records is not None and records.interval_distances is not None:
+            records.interval_distances.append((below, above))
     return scores
 
 
@@ -543,6 +547,33 @@ def _one_line(value: str) -> str:
     return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in value.strip()) or "(blank)"
 
 
+def _print_interval_misses(report: dict, distances: Sequence[tuple[Decimal, Decimal]]) -> None:
+    cutoff = Decimal(str(report["threshold"]))
+    below = above = both = ties = 0
+    for row in report["miss_positions"]:
+        lower_distance, upper_distance = distances[row - 1]
+        if lower_distance > cutoff and upper_distance > cutoff:
+            both += 1
+        elif lower_distance > cutoff:
+            below += 1
+        elif upper_distance > cutoff:
+            above += 1
+        else:
+            ties += 1
+    split = [f"{below} below", f"{above} above"]
+    if both:
+        split.append(f"{both} outside both bounds")
+    if ties:
+        split.append(f"{ties} at the cutoff")
+    if report["strongest_window"] is not None:
+        follow_up = "Check forecasts and actuals in the strongest window."
+    elif report["miss_count"]:
+        follow_up = "Check forecast and actual timestamps and interval widths."
+    else:
+        follow_up = "Continue monitoring the next batch."
+    print(f"Misses by direction: {', '.join(split)}. Next: {follow_up}")
+
+
 def print_report(
     report: dict, batch: Path, *, alert: bool, details: bool = False,
     records: Optional[_BatchRecords] = None,
@@ -585,6 +616,8 @@ def print_report(
             first, last = (_one_line(records.ids[index - 1]) for index in (start, end))
             endpoints = f" ({label}: {first} to {last})"
         print(f"Strongest window: rows {start}–{end}, {misses} {noun}{endpoints}.")
+    if records is not None and records.interval_distances:
+        _print_interval_misses(report, records.interval_distances)
     if replay:
         print("Scope: replay only. The fresh-draw false-alarm guarantee does not apply.")
     else:
@@ -839,10 +872,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for intervals in (issued, compare):
         intervals.add_argument("--time-column", default="timestamp", action=_StoreOnce,
                                help="target date or time column (default: timestamp)")
-        intervals.add_argument("--model-column", default="model_version", action=_StoreOnce,
-                               help="model version column (default: model_version)")
+    issued.add_argument("--model-column", action=_StoreOnce,
+                        help="model version column (defaults to model_version, Model Version, or Model if present)")
+    compare.add_argument("--model-column", default="model_version", action=_StoreOnce,
+                         help="model version column (default: model_version)")
     grouped.add_argument("--group-by", required=True, action=_StoreOnce, metavar="COLUMNS",
-                         help="comma-separated group columns, starting with the operating date column")
+                         help="comma-separated group columns, starting with the operating date column. "
+                              "A model_version group column is optional if absent.")
     grouped.add_argument("--id-column", required=True, action=_StoreOnce, metavar="COLUMN",
                          help="source record key for the largest miss and any reported run endpoints")
     grouped.add_argument("--time-column", action=_StoreOnce, metavar="COLUMN",

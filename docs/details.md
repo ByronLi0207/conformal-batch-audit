@@ -92,6 +92,7 @@ Batch: 4/12 missed (66.7% covered).
 Interval adjustment: 12.0 per side (subtract from lower, add to upper).
 Windows checked: 3, 4 rows.
 Strongest window: rows 5–8, 4 misses (timestamp: 2025-01-15T04:00:00Z to 2025-01-15T07:00:00Z).
+Misses by direction: 2 below, 2 above. Next: Check forecasts and actuals in the strongest window.
 Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.
 ```
 
@@ -240,6 +241,8 @@ b1,50,49,51,1,true,99.0,1.0
 
 The text report shows endpoints from the first unique match among `timestamp`, `time`, and `id`, in that order. Use `--id-column` to select a column with a value on every row. Column matching ignores case and surrounding spaces. With randomized ties, a value at a calibrated endpoint can be marked missed.
 
+For interval files, `check` and `audit` count misses below and above the adjusted bounds and suggest where to look next. A randomized endpoint miss or a value outside both bounds of an empty interval gets its own count.
+
 The example below uses synthetic feeder load readings in kW.
 
 ```sh
@@ -254,6 +257,7 @@ Batch: 4/12 missed (66.7% covered).
 Interval adjustment: 12.0 per side (subtract from lower, add to upper).
 Windows checked: 3, 4 rows.
 Strongest window: rows 5–8, 4 misses (reading_id: F07-20250116-0400 to F07-20250116-0700).
+Misses by direction: 0 below, 4 above. Next: Check forecasts and actuals in the strongest window.
 Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.
 ```
 
@@ -271,12 +275,26 @@ conformal-batch-audit review-intervals --batch examples/synthetic-dayahead.csv \
 Original interval coverage: 50.0% (3/6 covered).
 Outside the interval: 1 below, 2 above.
 Largest miss: 25.5 MW above the upper limit at 2026-10-19T23:00:00Z (model da-v2).
+Model column: model_version.
 Wrote issued-review.csv.
 ```
 
 The CSV keeps every row and each nonempty original column in order. It adds `Direction` and `Amount outside interval (MW)`, using the unit you supply in the amount header. It adds `Review time` if any timestamp needs normalization. The amount is the distance from the limit crossed, or zero for a covered row. The example's largest miss is `1,275.5 - 1,250 = 25.5 MW`. Ties for the largest miss use the first input row.
 
-With no column options, the expected headers are `y`, `lower`, `upper`, `timestamp`, and `model_version`. Use the column options above and `--model-column` for custom headers. Quote names with spaces, such as `--model-column 'Forecast Version'`. The actual and both limits must share the stated unit. See the [CSV input rules](#input-format) for numbers and date order. Use an ISO time with an offset for UTC output. A time without a zone keeps its local clock value.
+With no column options, the required headers are `y`, `lower`, `upper`, and `timestamp`. The optional model lookup uses `model_version` first and accepts a single `Model Version` or `Model` header when it is absent. The report names the selected header. Use the column options above and `--model-column` for custom headers or to choose between aliases. Quote names with spaces, such as `--model-column 'Forecast Version'`. The actual and both limits must share the stated unit. See the [CSV input rules](#input-format) for numbers and date order. Use an ISO time with an offset for UTC output. A time without a zone keeps its local clock value.
+
+```sh
+conformal-batch-audit review-intervals --batch examples/interval-batch.csv \
+  --unit kW --output issued-no-model.csv
+```
+
+```text
+Original interval coverage: 50.0% (6/12 covered).
+Outside the interval: 3 below, 3 above.
+Largest miss: 48 kW above the upper limit at 2025-01-15T07:00:00Z.
+Model column: none.
+Wrote issued-no-model.csv.
+```
 
 CSV is UTF-8 with a byte order mark for Excel. Import keys with leading zeros as text. For sharing, use `--format markdown --output issued-review.md` in place of `--output issued-review.csv`. The Markdown report shows the source keys, directions, and amounts, with shared input fields above the table. Use `--overwrite-output` to replace a report.
 
@@ -293,6 +311,7 @@ conformal-batch-audit summarize-intervals --batch examples/synthetic-dayahead-tw
 
 ```text
 Original interval coverage: 64.6% (31/48 forecasts) across 2 groups.
+Model column: model_version.
 Wrote issued-by-day.md.
 ```
 
@@ -302,6 +321,8 @@ Source file is synthetic-dayahead-two-days.csv. Endpoints count as covered.
 
 Columns for actual, lower limit, and upper limit are actual\_load\_mw, p05\_load\_mw, and p95\_load\_mw.
 
+Model column: model\_version.
+
 Shared group keys are feeder\_id = F07, model\_version = da-v2.4.
 
 | operating\_date | Hours covered | Below lower limit | Above upper limit | Largest miss (MW) | Largest miss record key (reading\_id) |
@@ -310,6 +331,8 @@ Shared group keys are feeder\_id = F07, model\_version = da-v2.4.
 | 2026-09-11 | 17/24 (70.83%) | 1 | 6 | 7.8 above | F07-20260911-1900 |
 
 Put the operating date column first in `--group-by`. That column accepts `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY` and is written as `YYYY-MM-DD`. The other group keys and record keys keep their original values. Groups follow first appearance. If the largest misses tie, the first input row supplies the record key.
+
+When `model_version` follows the date in `--group-by`, the summary applies the optional model lookup above and reports the selected header. With no matching model header, it groups by the remaining keys.
 
 Use `--output issued-by-day.csv` without `--format markdown` for Excel. The CSV keeps every group column. The largest miss is negative below the lower limit and positive above the upper limit. The first group in the example has a largest miss of `-3.4` MW. The largest miss fields are blank for a group with full coverage, and both columns are left out if all groups have full coverage. Import keys with leading zeros as text.
 
@@ -329,6 +352,7 @@ conformal-batch-audit summarize-intervals --batch examples/synthetic-dayahead-we
 
 ```text
 Original interval coverage: 97.6% (656/672 forecasts) across 28 groups.
+Model column: model_version.
 Sampling interval is 60 minutes using target_hour_utc.
 Wrote weekly-runs.md.
 ```
@@ -421,6 +445,7 @@ conformal-batch-audit summarize-intervals --batch examples/synthetic-signoff-wee
 
 ```text
 Original interval coverage: 92.7% (619/668 forecasts) across 4 groups.
+Model column: model_version.
 Sampling interval is 60 minutes using target_utc.
 Wrote weekly-handoff.md.
 ```

@@ -9,6 +9,27 @@ import pytest
 from conformal_batch_audit.cli import main
 
 
+def test_interval_check_and_audit_print_direction_and_next_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calibration, batch, plan = (tmp_path / name for name in ("cal.csv", "batch.csv", "plan.json"))
+    calibration.write_text("y,lower,upper\n5,0,10\n2,0,10\n0,0,10\n-1,0,10\n", encoding="utf-8")
+    # The cutoff is -2. Row 3 falls outside both shrunken bounds and the seed makes row 4 a miss.
+    batch.write_text("y,lower,upper\n0,0,10\n9,0,10\n1,0,2\n2,0,10\n" + "5,0,10\n" * 5, encoding="utf-8")
+    files = ["--calibration", str(calibration), "--batch", str(batch)]
+    design = ["--intervals", "--coverage", "0.4", "--windows", "2", "--tie-seed", "0x1"]
+    expected = ("Misses by direction: 1 below, 1 above, 1 outside both bounds, 1 at the cutoff. "
+                "Next: Check forecasts and actuals in the strongest window.")
+
+    assert main(["check", *files, *design]) == 0
+    assert expected in capsys.readouterr().out.splitlines()
+
+    assert main(["plan", "--n-calibration", "4", "--batch-size", "9", *design, *files]) == 0
+    plan.write_text(capsys.readouterr().out, encoding="utf-8")
+    assert main(["audit", "--plan", str(plan), *files]) == 0
+    assert expected in capsys.readouterr().out.splitlines()
+
+
 def test_interval_export_preserves_records_and_matches_exact_containment(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:

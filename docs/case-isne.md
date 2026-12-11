@@ -25,11 +25,12 @@ Batch: 7/24 missed (70.8% covered).
 Interval adjustment: 769.0 per side (subtract from lower, add to upper).
 Windows checked: 4, 7 rows.
 Strongest window: rows 1–4, 3 misses (timestamp: 2024-01-16T06:00Z to 2024-01-16T09:00Z).
+Misses by direction: 0 below, 7 above. Next: Check forecasts and actuals in the strongest window.
 Scope: one batch fixed in advance, with exchangeable scores. Cutoff ties count as covered.
 ```
 
 The forecast band extends 769 MWh on each side of the point forecast.
-The exported CSV shows that all seven misses were above the band.
+The text report shows that all seven misses were above the band.
 The four-hour window has the smaller local p-value after accounting for window length.
 Exit code 1 signals an alert. Hourly errors can be dependent, so read the alert as
 a description of this day. The cause of the errors and future coverage remain unknown.
