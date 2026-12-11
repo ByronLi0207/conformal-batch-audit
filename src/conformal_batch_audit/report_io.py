@@ -27,7 +27,7 @@ def parse_date(value: str, *, day_first: bool = False) -> date:
     raise ValueError(f"invalid date {value!r}; {hint}")
 
 
-def parse_timestamp(value: str, *, day_first: bool = False) -> str:
+def parse_timestamp(value: str, *, day_first: bool = False, normalize_to_utc: bool = True) -> str:
     literal = value.strip()
     if "T" not in literal and not any(c.isspace() for c in literal):
         return parse_date(literal, day_first=day_first).isoformat()
@@ -43,7 +43,7 @@ def parse_timestamp(value: str, *, day_first: bool = False) -> str:
             if clock.upper().endswith(("AM", "PM")):
                 time_format = time_format.replace("%H", "%I") + " %p"
             timestamp = datetime.strptime(f"{day} {clock}", f"%Y-%m-%d {time_format}")
-        if timestamp.utcoffset() is not None:
+        if normalize_to_utc and timestamp.utcoffset() is not None:
             return timestamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         return timestamp.isoformat()
     except (ValueError, OverflowError) as error:

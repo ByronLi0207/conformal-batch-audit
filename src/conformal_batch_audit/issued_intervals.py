@@ -1,7 +1,7 @@
 """Describe how often issued intervals contained the observed values."""
 
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Context, Decimal, DecimalException
 from pathlib import Path
 from typing import Optional
@@ -212,7 +212,7 @@ def summarize_intervals(
     batch: Path, numeric_columns: tuple[str, str, str], group_by: str, id_column: str, unit: str,
     *, output: Path, markdown: bool, overwrite: bool, time_column: Optional[str] = None,
     interval_minutes: Optional[int] = None, day_first: bool = False, by_week: bool = False,
-    decimal_comma_csv: bool = False,
+    decimal_comma_csv: bool = False, include_miss_rate: bool = False,
 ) -> None:
     unit = _unit_label(unit)
     if (time_column is None) != (interval_minutes is None):
@@ -265,12 +265,16 @@ def summarize_intervals(
     targets_by_group: dict[tuple[str, ...], dict[datetime, tuple[str, str]]] = defaultdict(dict)
     context = _interval_context()
     for record in records.rows:
+        source_day = record.fields[day_index]
         try:
-            day = parse_date(record.fields[day_index], day_first=day_first)
+            if by_week:
+                timestamp = parse_timestamp(source_day, day_first=day_first, normalize_to_utc=False)
+                day = date.fromisoformat(timestamp.partition("T")[0])
+                day -= timedelta(days=day.weekday())
+            else:
+                day = parse_date(source_day, day_first=day_first)
         except ValueError as error:
             raise ValueError(f"{record.location}, column {groups[0]!r}: {error}") from error
-        if by_week:
-            day -= timedelta(days=day.weekday())
         _check_limits(record, upper)
         direction, amount = _outside_interval(record, actual, context)
         key = (day.isoformat(), *(record.fields[index] for index in group_indices))
@@ -310,19 +314,25 @@ def summarize_intervals(
     else:
         covered_label, total_label = "Hours covered", "Total hours"
     headings = [covered_label] if markdown else [covered_label, total_label, "Coverage (%)"]
+    if include_miss_rate:
+        headings.append("Miss rate" if markdown else "Miss rate (%)")
     headings.extend(("Below lower limit", "Above upper limit"))
     rows = []
     run_fields = []
     covered_forecasts = 0
-    for key, hours in grouped.items():
-        total = len(hours)
-        below = sum(direction == "Below lower limit" for direction, _, _ in hours)
-        above = sum(direction == "Above upper limit" for direction, _, _ in hours)
-        covered = total - below - above
+    for key, forecasts in grouped.items():
+        total = len(forecasts)
+        below = sum(direction == "Below lower limit" for direction, _, _ in forecasts)
+        above = sum(direction == "Above upper limit" for direction, _, _ in forecasts)
+        misses = below + above
+        covered = total - misses
         covered_forecasts += covered
         coverage = f"{covered / total:.2%}"
         coverage_fields = [f"{covered}/{total} ({coverage})"] if markdown else [covered, total, coverage[:-1]]
-        direction, largest, record_key = max(hours, key=lambda hour: hour[1])
+        if include_miss_rate:
+            miss_rate = f"{misses / total:.2%}"
+            coverage_fields.append(miss_rate if markdown else miss_rate[:-1])
+        direction, largest, record_key = max(forecasts, key=lambda forecast: forecast[1])
         miss_fields = ["", ""]
         if largest:
             side = "below" if direction == "Below lower limit" else "above"
@@ -355,10 +365,14 @@ def summarize_intervals(
     group_count = len(grouped)
     group_label = "group" if group_count == 1 else "groups"
     forecast_label = "forecast" if total_forecasts == 1 else "forecasts"
-    summary = (f"Original interval coverage: {covered_forecasts / total_forecasts:.1%} "
-               f"({covered_forecasts}/{total_forecasts} {forecast_label}) across {group_count} {group_label}.")
+    summary = [f"Original interval coverage: {covered_forecasts / total_forecasts:.1%} "
+               f"({covered_forecasts}/{total_forecasts} {forecast_label}) across {group_count} {group_label}."]
+    if include_miss_rate:
+        missed_forecasts = total_forecasts - covered_forecasts
+        summary.append(f"Overall miss rate: {missed_forecasts / total_forecasts:.2%} "
+                       f"({missed_forecasts}/{total_forecasts} {forecast_label}).")
     actual_label, lower_label, upper_label = (_one_line(labels[indices[name]]) for name in (actual, lower, upper))
-    preamble = [summary, f"Source file is {_one_line(batch.name)}. Endpoints count as covered.",
+    preamble = [*summary, f"Source file is {_one_line(batch.name)}. Endpoints count as covered.",
                 f"Columns for actual, lower limit, and upper limit are {actual_label}, {lower_label}, and {upper_label}."]
     if day_first:
         settings.append(_DAY_FIRST_SETTING)
@@ -371,4 +385,4 @@ def summarize_intervals(
         preamble.append("Shared group keys are " + ", ".join(shared) + ".")
     header = _append_headers([group_labels[index] for index in included], headings)
     write_report(output, header, rows, [batch], markdown=markdown, overwrite=overwrite, preamble=preamble)
-    print(summary, *settings, f"Wrote {output}.", sep="\n")
+    print(*summary, *settings, f"Wrote {output}.", sep="\n")

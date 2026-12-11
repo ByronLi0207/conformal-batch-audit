@@ -106,6 +106,50 @@ def test_by_week_keeps_overnight_runs_and_splits_monday_boundary(tmp_path):
     ]
 
 
+def test_by_week_groups_arrival_timestamps_by_their_local_monday(tmp_path):
+    batch = tmp_path / 'arrivals.csv'
+    output = tmp_path / 'weekly.csv'
+    batch.write_text(
+        'Arrival Local,Triage Acuity,Reading ID,Actual MW,Low MW,High MW\n'
+        '2026-12-06T23:55:00-08:00,3,0001,67,20,60\n'
+        '2026-12-07T00:05:00-08:00,3,0002,60,20,60\n'
+        '2026-12-07T07:20:00,3,0003,31,20,60\n',
+        encoding='utf-8',
+    )
+
+    assert summarize(batch, output, '--by-week', groups='Arrival Local,Triage Acuity') == 0
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        rows = list(csv.DictReader(file))
+    assert [(row['Week starting'], row['Triage Acuity'], row['Forecasts covered'], row['Total forecasts'],
+             row['Largest miss record key (Reading ID)']) for row in rows] == [
+        ('2026-11-30', '3', '0', '1', '0001'), ('2026-12-07', '3', '2', '2', ''),
+    ]
+
+
+def test_include_miss_rate_reports_both_directions_in_csv_and_markdown(tmp_path, capsys):
+    batch = tmp_path / 'issued.csv'
+    output = tmp_path / 'weekly.csv'
+    markdown = tmp_path / 'weekly.md'
+    batch.write_text(
+        HEADER + '2026-11-30,F07,v2,0001,20,20,60,\n'
+        '2026-12-01,F07,v2,0002,18,20,60,\n'
+        '2026-12-02,F07,v2,0003,65,20,60,\n',
+        encoding='utf-8',
+    )
+
+    assert summarize(batch, output, '--by-week', '--include-miss-rate') == 0
+    with output.open(encoding='utf-8-sig', newline='') as file:
+        row, = csv.DictReader(file)
+    assert (row['Coverage (%)'], row['Miss rate (%)']) == ('33.33', '66.67')
+    assert 'Overall miss rate: 66.67% (2/3 forecasts).' in capsys.readouterr().out
+
+    assert summarize(batch, markdown, '--by-week', '--include-miss-rate', '--format', 'markdown') == 0
+    report = markdown.read_text(encoding='utf-8')
+    assert 'Overall miss rate: 66.67% (2/3 forecasts).' in report
+    assert '| Forecasts covered | Miss rate | Below lower limit | Above upper limit |' in report
+    assert '| 1/3 (33.33%) | 66.67% | 1 | 1 |' in report
+
+
 def test_csv_counts_by_operating_day_feeder_and_model(tmp_path, capsys):
     batch = tmp_path / 'issued.csv'
     output = tmp_path / 'daily.csv'

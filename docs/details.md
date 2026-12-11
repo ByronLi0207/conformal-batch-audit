@@ -508,7 +508,7 @@ Wrote weekly-handoff.md.
 
 In the B071 r3.1 row, the longest run is `6 h above`, from `B071-20261204-2100-r3.1` to `B071-20261205-0200-r3.1`. Grouping by `trade_date` instead gives two runs of `3 h above`. Use the start and end keys from the weekly row in the handoff.
 
-For an export with an operating date, pass `--by-week` to derive `Week starting` from the first `--group-by` column. Consecutive misses can run through midnight within the same Monday-through-Sunday week.
+Pass `--by-week` to derive `Week starting` from the date or timestamp in the first `--group-by` column. For offset timestamps, use a column recorded on the reporting clock because the date shown in the input sets the week. Consecutive misses can run through midnight within the same Monday-through-Sunday week.
 
 ```sh
 conformal-batch-audit summarize-intervals --batch examples/synthetic-parcel-week.csv \
@@ -530,6 +530,31 @@ Wrote parcel-week.md.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-09-07 | 01 | 17/21 (80.95%) | 1 | 3 | 420 above | L01-20260910-0000 | 3 h above | L01-20260909-2300 | L01-20260910-0100 |
 | 2026-09-07 | 02 | 18/21 (85.71%) | 2 | 1 | 240 below | L02-20260912-0000 | 2 h below | L02-20260911-2300 | L02-20260912-0000 |
+
+### Summarize a weekly export by arrival time
+
+The [synthetic emergency department export](../examples/synthetic-ed-wait-week.csv) groups 28 arrival-to-provider wait forecasts by triage acuity and version. Use `--include-miss-rate` to report the share of forecasts below or above their issued limits for each group and overall.
+
+```sh
+conformal-batch-audit summarize-intervals --batch examples/synthetic-ed-wait-week.csv \
+  --group-by 'Arrival Local,Triage Acuity,Forecast Version' --id-column 'Visit Audit ID' \
+  --actual-column 'Arrival-to-Provider Minutes' --lower-column 'P05 Wait Minutes' \
+  --upper-column 'P95 Wait Minutes' --by-week --include-miss-rate --unit min \
+  --format markdown --output ed-week.md
+```
+
+```text
+Original interval coverage: 78.6% (22/28 forecasts) across 3 groups.
+Overall miss rate: 21.43% (6/28 forecasts).
+Weeks start on Monday, using Arrival Local.
+Wrote ed-week.md.
+```
+
+| Week starting | Triage Acuity | Forecasts covered | Miss rate | Below lower limit | Above upper limit | Largest miss (min) | Largest miss record key (Visit Audit ID) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-30 | 2 | 6/7 (85.71%) | 14.29% | 0 | 1 | 7 above | 00005311 |
+| 2026-11-30 | 3 | 9/14 (64.29%) | 35.71% | 2 | 3 | 22 above | 00005315 |
+| 2026-11-30 | 4 | 7/7 (100.00%) | 0.00% | 0 | 0 |  |  |
 
 ## Reconcile peak forecasts before sign-off
 

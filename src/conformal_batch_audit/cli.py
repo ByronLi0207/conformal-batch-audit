@@ -901,10 +901,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     compare.add_argument("--model-column", default="model_version", action=_StoreOnce,
                          help="model version column (default: model_version)")
     grouped.add_argument("--group-by", required=True, action=_StoreOnce, metavar="COLUMNS",
-                         help="comma-separated group columns, starting with the operating date column. "
+                         help="comma-separated group columns, starting with the operating date "
+                              "or, with --by-week, a timestamp column. "
                               "A model_version group column is optional if absent.")
     grouped.add_argument("--by-week", action="store_true",
-                         help="group by Monday of the first --group-by date column")
+                         help="group by Monday of the local date in the first --group-by column")
+    grouped.add_argument("--include-miss-rate", action="store_true",
+                         help="report the percentage outside the issued limits for each group and overall")
     grouped.add_argument("--id-column", required=True, action=_StoreOnce, metavar="COLUMN",
                          help="source record key for the largest miss and any reported run endpoints")
     grouped.add_argument("--time-column", action=_StoreOnce, metavar="COLUMN",
@@ -970,7 +973,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                 markdown=args.format == "markdown", overwrite=args.overwrite_output,
                                 time_column=args.time_column, interval_minutes=args.interval_minutes,
                                 day_first=args.day_first, by_week=args.by_week,
-                                decimal_comma_csv=args.decimal_comma_csv)
+                                decimal_comma_csv=args.decimal_comma_csv, include_miss_rate=args.include_miss_rate)
             return 0
         if args.command == "compare-intervals":
             from .interval_comparison import compare_intervals
